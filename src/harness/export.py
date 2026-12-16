@@ -1,0 +1,77 @@
+"""Export records from the harness database into the repo (all redacted):
+
+  ledger/<run>.jsonl          every stage run: product, stage, harness, model, tokens, cost, time, outcome, commit
+  conversations/<run>.md      the question-and-answer log that produced each mold
+  deliveries/<run>.jsonl      each delivery: request id, version that served it, status, times, held ms
+  releases/<run>.jsonl        each release: version, commit, time, port, state
+  events/<run>.jsonl          timeline (order states, switch, change gate) for the change-over story
+
+  uv run python -m harness.export --run RUN_ID [--out DIR]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .config import redact, settings
+from .store import store
+
+
+def _iso(ms):
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).isoformat(timespec="milliseconds") if ms else None
+
+
+def export_run(run_id: str, out: Path) -> dict:
+    out.mkdir(parents=True, exist_ok=True)
+    counts = {}
+    rows = store.all("SELECT * FROM ledger WHERE run_id=? ORDER BY id", (run_id,))
+    _jsonl(out / "ledger" / f"{run_id}.jsonl", [{**r, "started": _iso(r["started_ms"]), "ended": _iso(r["ended_ms"]),
+                                                 "seconds": ((r["ended_ms"] - r["started_ms"]) / 1000) if r["started_ms"] and r["ended_ms"] else None}
+                                                for r in rows])
+    counts["ledger"] = len(rows)
+    conv = store.all("SELECT * FROM conversations WHERE run_id=? ORDER BY id", (run_id,))
+    md = [f"# Discovery conversation, run {run_id}", ""]
+    for c in conv:
+        md += [f"## {c['topic']} (to {c['persona_id']}, order {c['order_id']}, {_iso(c['asked_ms'])})", "",
+               f"**Q:** {c['question']}", "", f"**A:** {c['answer']}", ""]
+    (out / "conversations").mkdir(parents=True, exist_ok=True)
+    (out / "conversations" / f"{run_id}.md").write_text("\n".join(md))
+    counts["questions"] = len(conv)
+    dl = store.all("SELECT run_id, product_id, request_id, kind, virtual_now, status, served_by_version, summary,"
+                   " received_ms, answered_ms, deadline_ms, held_ms, payload FROM deliveries WHERE run_id=? ORDER BY received_ms",
+                   (run_id,))
+    _jsonl(out / "deliveries" / f"{run_id}.jsonl", [{**d, "received": _iso(d["received_ms"]), "answered": _iso(d["answered_ms"]),
+                                                     "latency_ms": (d["answered_ms"] - d["received_ms"]) if d["answered_ms"] else None}
+                                                    for d in dl])
+    counts["deliveries"] = len(dl)
+    rel = store.all("SELECT * FROM releases WHERE run_id=? ORDER BY created_ms", (run_id,))
+    _jsonl(out / "releases" / f"{run_id}.jsonl", [{**r, "created": _iso(r["created_ms"]), "live": _iso(r["live_ms"])} for r in rel])
+    counts["releases"] = len(rel)
+    ev = store.all("SELECT * FROM events WHERE run_id=? ORDER BY id", (run_id,))
+    _jsonl(out / "events" / f"{run_id}.jsonl", [{"at": _iso(e["at_ms"]), "kind": e["kind"], **json.loads(e["data"] or "{}")} for e in ev])
+    counts["events"] = len(ev)
+    wh = store.all("SELECT run_id, webhook_id, type, received_ms, routed_version FROM webhooks WHERE run_id=?", (run_id,))
+    _jsonl(out / "deliveries" / f"{run_id}.webhooks.jsonl", [{**w, "received": _iso(w["received_ms"])} for w in wh])
+    return counts
+
+
+def _jsonl(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as f:
+        for r in rows:
+            f.write(json.dumps(redact(r), default=str) + "\n")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run", required=True)
+    ap.add_argument("--out", default=str(settings.root))
+    a = ap.parse_args()
+    print(export_run(a.run, Path(a.out)))
+
+
+if __name__ == "__main__":
+    main()

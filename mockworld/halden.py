@@ -177,7 +177,12 @@ class World:
         if key and key in self.s["keys"]:
             prev_tool, prev = self.s["keys"][key]
             return prev
-        res = await self._do(tool, a)
+        try:
+            res = await self._do(tool, a)
+        except ToolErr:
+            raise
+        except (KeyError, StopIteration, TypeError) as e:
+            raise ToolErr("not_found", f"{type(e).__name__}: {e}")
         if key:
             self.s["keys"][key] = (tool, res)
         return res

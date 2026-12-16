@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 
-from .llm import LlmError, complete_json
+from .llm import LlmError, available, complete_json
 
 log = logging.getLogger("reader")
 
@@ -23,15 +23,17 @@ SYSTEM = (
 
 
 class Reader:
-    def __init__(self, providers: tuple[str, ...] = ("groq", "gemini", "openrouter")):
+    def __init__(self, providers: tuple[str, ...] = ("groq", "cerebras", "gemini-lite", "mistral", "openrouter")):
         self.providers = providers
 
     async def read(self, text: str, *, schema: dict, instructions: str) -> dict:
         user = (f"Schema (JSON Schema):\n{json.dumps(schema)}\n\nGuidance:\n{instructions}\n\n"
                 f"<customer_message>\n{(text or '')[:6000]}\n</customer_message>")
         for p in self.providers:
+            if not available(p):
+                continue
             try:
-                res = await complete_json(p, SYSTEM, user, temperature=0.0, max_tokens=1500, timeout_s=40)
+                res = await complete_json(p, SYSTEM, user, temperature=0.0, max_tokens=1500, timeout_s=20, total_budget_s=30)
                 if isinstance(res.data, dict):
                     out = dict(res.data)
                     out["_model"] = f"{res.provider}/{res.model}"

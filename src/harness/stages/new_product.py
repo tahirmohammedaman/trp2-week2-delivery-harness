@@ -87,6 +87,7 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
     feedback = ""
     verdict = None
     built = None
+    best = (-1, None, None)  # (passed, snapshot dir, verdict)
     for rnd in range(1, MAX_GATE_ROUNDS + 1):
         built = await build(repo=repo, mold=mold, interface=interface, runtime_doc=runtime_doc, tools=tools,
                             samples=samples, run_id=run_id, product_id=pid, order_id=order_id,
@@ -99,9 +100,14 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
                      model="-", tokens_in=0, tokens_out=0, cost_usd=0.0, started_ms=None, ended_ms=None,
                      outcome="pass" if verdict["pass"] else "fail",
                      notes=f"round {rnd}: {verdict['passed']}/{verdict['checks']} {json.dumps(verdict['failed_rules'])[:300]}")
+        if verdict["passed"] > best[0]:
+            best = (verdict["passed"], _snapshot(repo, run_dir(run_id) / f"best-{rnd}"), verdict)
         if verdict["pass"]:
             break
         feedback = feedback_for_builder(verdict)
+    if not verdict["pass"] and best[1] is not None and best[2] is not verdict:
+        _restore(best[1], repo)  # release the best candidate seen, not the last one
+        verdict = best[2]
     waived = not verdict["pass"]
     if waived and os.environ.get("HARNESS_GATE_WAIVER", "1") != "1":
         raise RuntimeError(f"gate failed after {MAX_GATE_ROUNDS} rounds: {verdict['failed_rules']}")
@@ -129,6 +135,25 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
                  tokens_in=0, tokens_out=0, cost_usd=0.0, started_ms=None, ended_ms=None, outcome="live", commit_sha=sha,
                  notes=f"1.0.0 live; mark_build_complete seq {res.get('seq') if isinstance(res, dict) else res}")
     set_state("live", "released", note, release="1.0.0")
+
+
+def _snapshot(repo, dst):
+    import shutil
+    if dst.exists():
+        shutil.rmtree(dst)
+    for sub in ("app", "tests"):
+        if (repo / sub).exists():
+            shutil.copytree(repo / sub, dst / sub)
+    return dst
+
+
+def _restore(src, repo) -> None:
+    import shutil
+    for sub in ("app", "tests"):
+        if (src / sub).exists():
+            if (repo / sub).exists():
+                shutil.rmtree(repo / sub)
+            shutil.copytree(src / sub, repo / sub)
 
 
 async def _prepare_repo(repo, gh: GitHubApp, repo_name: str) -> None:

@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
+os.environ.setdefault("HARNESS_DOTENV", str(ROOT / ".env"))
 
 
 def _keys(prefix: str) -> list[str]:

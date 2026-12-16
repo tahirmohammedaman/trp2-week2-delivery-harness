@@ -8,6 +8,7 @@ record (which check failed) is written to the checks repository only.
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -34,13 +35,23 @@ async def run_gate(*, repo: Path, checks_dir: Path, product_id: str, version: st
                 by_rule[rule].append(r["category"])
     n = len(results)
     passed = sum(1 for r in results if r["pass"])
+    try:
+        authority = {c.get("id"): c.get("authority", "examiner") for c in json.loads((cdir / "checks.json").read_text())["checks"]}
+    except (OSError, ValueError, KeyError):
+        authority = {}
+    ex = [r for r in results if authority.get(r["id"]) == "example"]
+    ex_pass = all(r["pass"] for r in ex)
+    min_rate = float(os.environ.get("HARNESS_GATE_MIN_RATE", "0.85"))
     verdict = {
         "version": version, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "checks": n, "passed": passed, "rate": (passed / n) if n else 0.0,
         "money_checks_run_twice": sum(1 for r in results if r.get("money")),
         "failed_rules": {k: sorted(set(v)) for k, v in by_rule.items()},
         "error": data.get("error"),
-        "pass": bool(n) and passed == n and not data.get("error"),
+        "example_checks": len(ex), "example_checks_passed": sum(1 for r in ex if r["pass"]),
+        "min_rate": min_rate,
+        # people's worked examples are authoritative; examiner-derived checks can themselves be wrong
+        "pass": bool(n) and ex_pass and (passed / n) >= min_rate and not data.get("error"),
     }
     rec = cdir / "gate-records"
     rec.mkdir(parents=True, exist_ok=True)

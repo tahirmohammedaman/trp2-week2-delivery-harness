@@ -1,31 +1,45 @@
 """Stage routing: which coding harness and model runs each stage, and the ledger row it writes.
 
-The table is data so a routing change is one edit with a reason (see RESULTS.md).
-Builder-side stages (analyse, plan, implement) run on Gemini; the examiner runs on a different
-model family (Groq-hosted open models) so its checks are a second opinion, not a copy.
+The table is data so a routing change is one edit with a reason (RESULTS.md records each).
+Builder-side stages run on Gemini first; the examiner runs on a different model family from
+whichever family built the product, so its checks are a second opinion, not a copy.
+The change stage runs while live traffic is held, so it goes to the fastest provider first.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import os
 import time
 from dataclasses import dataclass
 
-from ..kit.runtime.llm import LlmResult, complete_json
+from ..kit.runtime.llm import DEFAULT_MODELS, LlmError, LlmResult, available, complete_json
 from ..store import now_ms, store
 
-# stage -> (harness, provider chain); the first provider with a working key answers
+log = logging.getLogger("router")
+
 ROUTES: dict[str, dict] = {
-    "discover":  {"harness": "harness.discovery", "providers": ["gemini", "groq", "openrouter"]},
-    # change orders run while traffic is held: a fast model first (Groq ~1 s vs Gemini free ~30 s)
-    "analyse":   {"harness": "harness.mold",      "providers": ["gemini-pro", "gemini", "openrouter"]},
-    "plan":      {"harness": "harness.plan",      "providers": ["gemini-pro", "gemini", "openrouter"]},
-    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "gemini", "openrouter"]},
-    "examine":   {"harness": "examiner",          "providers": ["groq", "openrouter"]},
-    "change":    {"harness": "harness.change",    "providers": ["groq", "gemini"]},
+    "discover":  {"harness": "harness.discovery", "providers": ["gemini", "mistral", "cerebras", "openrouter", "groq", "gemini-lite"], "timeout_s": 90},
+    "analyse":   {"harness": "harness.mold", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 180},
+    "plan":      {"harness": "harness.plan", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 180},
+    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 300},
+    "examine":   {"harness": "examiner", "providers": ["groq", "cerebras", "mistral", "openrouter"], "timeout_s": 120},
+    "change":    {"harness": "harness.change", "providers": ["groq", "cerebras", "mistral", "gemini-lite"], "timeout_s": 30},
 }
 
 # Free tiers: cost is $0 per call; the ledger still records tokens so cost can be priced later.
-PRICE_PER_MTOK = {"gemini": (0.0, 0.0), "groq": (0.0, 0.0), "openrouter": (0.0, 0.0)}
+PRICE_PER_MTOK: dict[str, tuple[float, float]] = {}
+
+
+def family(model: str) -> str:
+    m = model.lower()
+    for key, fam in (("gemini", "google"), ("gpt-oss", "openai"), ("gpt", "openai"), ("qwen", "alibaba"),
+                     ("mistral", "mistral"), ("devstral", "mistral"), ("codestral", "mistral"), ("deepseek", "deepseek"),
+                     ("llama", "meta"), ("claude", "anthropic")):
+        if key in m:
+            return fam
+    return m.split("/")[0]
 
 
 @dataclass
@@ -36,25 +50,51 @@ class StageCall:
 
 async def call_stage(stage: str, system: str, user: str, *, run_id: str | None, product_id: str | None,
                      order_id: str | None = None, max_tokens: int = 16000, temperature: float = 0.1,
-                     note: str = "", json_mode: bool = True) -> StageCall:
+                     note: str = "", json_mode: bool = True, avoid_family: str | None = None) -> StageCall:
     route = ROUTES[stage]
     errors = []
     started = now_ms()
     t0 = time.time()
-    for provider in route["providers"]:
-        try:
-            res = await complete_json(provider, system, user, max_tokens=max_tokens, temperature=temperature,
-                                      json_mode=json_mode, timeout_s=300)
-        except Exception as e:  # next provider in the chain
-            errors.append(f"{provider}: {e}")
-            continue
+    patience = float(os.environ.get("HARNESS_STAGE_PATIENCE_S", "1200")) if stage != "change" else 120.0
+    attempt = 0
+    while True:
+        attempt += 1
+        res = await _try_chain(route, system, user, max_tokens, temperature, json_mode, avoid_family, errors)
+        if res is not None or time.time() - t0 > patience:
+            break
+        log.warning("stage %s: no provider answered (attempt %d); retrying the chain", stage, attempt)
+        await asyncio.sleep(min(60.0, 10.0 * attempt))
+    if res is not None:
         pin, pout = PRICE_PER_MTOK.get(res.provider, (0.0, 0.0))
         cost = (res.tokens_in * pin + res.tokens_out * pout) / 1e6
         lid = store.ledger(run_id=run_id, product_id=product_id, order_id=order_id, stage=stage, harness=route["harness"],
                            model=f"{res.provider}/{res.model}", tokens_in=res.tokens_in, tokens_out=res.tokens_out,
-                           cost_usd=cost, started_ms=started, ended_ms=now_ms(), outcome="ok", notes=note[:500])
+                           cost_usd=cost, started_ms=started, ended_ms=now_ms(), outcome="ok",
+                           notes=(note + (f" (after {attempt} chain attempts)" if attempt > 1 else ""))[:500])
         return StageCall(res, lid)
     store.ledger(run_id=run_id, product_id=product_id, order_id=order_id, stage=stage, harness=route["harness"],
                  model="none", tokens_in=0, tokens_out=0, cost_usd=0.0, started_ms=started, ended_ms=now_ms(),
-                 outcome="error", notes=("; ".join(errors))[:500])
-    raise RuntimeError(f"stage {stage}: no provider answered ({time.time() - t0:.0f}s): {errors}")
+                 outcome="error", notes=("; ".join(errors[-4:]))[:500])
+    raise RuntimeError(f"stage {stage}: no provider answered ({time.time() - t0:.0f}s): {errors[-4:]}")
+
+
+async def _try_chain(route, system, user, max_tokens, temperature, json_mode, avoid_family, errors):
+    for provider in route["providers"]:
+        if not available(provider):
+            continue
+        models = [m for m in DEFAULT_MODELS[provider] if not avoid_family or family(m) != avoid_family]
+        if not models:
+            continue
+        try:
+            return await complete_json(provider, system, user, max_tokens=max_tokens, temperature=temperature,
+                                       json_mode=json_mode, timeout_s=route["timeout_s"], models=models,
+                                       total_budget_s=route["timeout_s"] * 2)
+        except LlmError as e:
+            errors.append(str(e)[:300])
+    return None
+
+
+def builder_family(run_id: str, product_id: str) -> str | None:
+    row = store.one("SELECT model FROM ledger WHERE run_id=? AND product_id=? AND stage='implement' AND outcome='ok'"
+                    " ORDER BY id DESC LIMIT 1", (run_id, product_id))
+    return family(row["model"].split("/", 1)[-1]) if row else None
