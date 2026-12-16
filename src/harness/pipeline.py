@@ -60,10 +60,10 @@ class Pipeline:
         self.orders.set_state(run_id, order_id, "discovering", "explore", "capturing the world")
         await w.capture_tools()
         view = await w.view()
-        people = view.get("people") or view.get("personas") or []
+        from .discovery.interview import _people
         n = 0
-        for person in people:
-            pid_ = person.get("id") or person.get("persona_id")
+        for person in _people(view):
+            pid_ = person["id"]
             for q in (person.get("suggested_questions") or [])[:3]:
                 try:
                     ans = await w.factory.call_retry("ask_person", {"persona_id": pid_, "question": q[:500]})

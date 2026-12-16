@@ -124,6 +124,10 @@ class _Transient(Exception):
     pass
 
 
+class _BadKey(Exception):
+    pass
+
+
 async def complete_json(provider: str, system: str, user: str, *, temperature: float = 0.0, max_tokens: int = 8192,
                         timeout_s: float = 90.0, json_mode: bool = True, models: list[str] | None = None,
                         total_budget_s: float | None = None) -> LlmResult:
@@ -168,7 +172,13 @@ async def complete_json(provider: str, system: str, user: str, *, temperature: f
                         break
                     except _TooLarge as e:
                         raise LlmError(f"{provider}: request too large ({e})")
+                    except _BadKey:
+                        st.key_parked[key] = time.time() + 3600  # rejected key: out of rotation (a new key string is a new entry)
+                        errors.append(f"{model}: key rejected")
+                        log.warning("llm %s: a key was rejected (401/403); taking it out of rotation", provider)
+                        continue
                     except (httpx.HTTPError, _Transient) as e:
+                        st.key_parked[key] = time.time() + 5  # no tight retry loop on the same key
                         errors.append(f"{model}: {type(e).__name__} {str(e)[:100]}")
                     log.info("llm %s/%s failed after %.1fs: %s", provider, model, time.time() - t0, errors[-1])
             if not tried:
@@ -203,6 +213,8 @@ def _check(resp: httpx.Response) -> None:
         raise _Quota(resp.text[:200], float(m.group(1)) + 1 if m else 60.0)
     if resp.status_code == 503 or "high demand" in t or "overloaded" in t:
         raise _Busy(resp.text[:160])
+    if resp.status_code in (401, 403) or "invalid api key" in t or "api_key_invalid" in t:
+        raise _BadKey(resp.text[:120])
     if resp.status_code == 404:
         raise _NoModel(resp.text[:200])
     if resp.status_code >= 500:
