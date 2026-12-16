@@ -29,6 +29,8 @@ ROUTES: dict[str, dict] = {
     "examine":   {"harness": "examiner", "providers": ["groq", "cerebras", "mistral", "openrouter"], "timeout_s": 120},
     "audit":     {"harness": "harness.examiner (audit)", "providers": ["groq", "cerebras", "mistral", "gemini-lite", "openrouter"], "timeout_s": 120},
     "change":    {"harness": "harness.change", "providers": ["groq", "cerebras", "mistral", "gemini-lite"], "timeout_s": 30},
+    # small search/replace edit to decide.py; latency matters more than size here
+    "change_patch": {"harness": "builder-agent (patch)", "providers": ["groq", "gemini-lite", "gemini", "openrouter"], "timeout_s": 60},
 }
 
 # Free tiers: cost is $0 per call; the ledger still records tokens so cost can be priced later.
@@ -59,7 +61,7 @@ async def call_stage(stage: str, system: str, user: str, *, run_id: str | None, 
     errors = []
     started = now_ms()
     t0 = time.time()
-    patience = float(os.environ.get("HARNESS_STAGE_PATIENCE_S", "1200")) if stage != "change" else 120.0
+    patience = float(os.environ.get("HARNESS_STAGE_PATIENCE_S", "1200")) if not stage.startswith("change") else 90.0
     if deadline is not None:
         patience = max(0.0, min(patience, deadline - t0))
     attempt = 0

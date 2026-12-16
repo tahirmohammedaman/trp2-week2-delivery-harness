@@ -17,7 +17,7 @@ import time
 from ..config import settings
 from ..deploy import supervisor
 from ..discovery.mold import mold_markdown, policies_from_mold
-from ..build.builder import build
+from ..build.builder import build, patch_decide
 from ..kit.runtime.llm import THINKING
 from ..gate.examiner import write_checks
 from ..gate.gate import feedback_for_builder, run_gate
@@ -127,9 +127,13 @@ async def run_change(pipe, order: dict, world: dict) -> None:
               f"{order.get('virtual_now')}; earlier tickets keep earlier policy versions (ctx.policy_at by opened time). "
               f"Params decide() must now read: {touched}. Keep all existing behaviour for earlier policy versions.")
         THINKING.set("low")  # the change is latency-critical: held deliveries wait for it
-        await build(repo=repo, mold=mold, interface=interface, runtime_doc=runtime_doc, tools=tools, samples=samples,
-                    run_id=run_id, product_id=pid, order_id=order_id, gate_feedback=fb, evidence=evidence, max_rounds=2,
-                    only=["app/decide.py"], tests_blocking=False)
+        patched = await patch_decide(repo=repo, change_text=str(order.get("request_text") or ""), policies=policies,
+                                     interface=interface, touched=touched, run_id=run_id, product_id=pid,
+                                     order_id=order_id)
+        if not patched:
+          await build(repo=repo, mold=mold, interface=interface, runtime_doc=runtime_doc, tools=tools, samples=samples,
+                      run_id=run_id, product_id=pid, order_id=order_id, gate_feedback=fb, evidence=evidence,
+                      max_rounds=2, only=["app/decide.py"], tests_blocking=False)
 
     # ---- gate: regression checks now; checks for the new policy follow -----------------------------
     set_state("testing", "change-gate", "regression gate")
