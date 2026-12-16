@@ -20,6 +20,7 @@ log = logging.getLogger("discovery")
 
 MAX_QUESTIONS = 52          # the world allows 60 per order; keep a margin for the change
 ROUND1_TARGET = 34
+HARD_CAP = 57               # all rounds together; the world refuses past 60
 
 PLAN_SYSTEM = """You plan a requirements interview for software that a client will run on live customer traffic.
 You are given the client's request, the people you can ask (id, name, role, suggested questions) and any policy text.
@@ -73,7 +74,70 @@ async def interview(w, order: dict, *, policy_text: str = "", product_id: str) -
             log_rows += await _ask_all(w, run_id, order_id, fq, start=len(log_rows) + 1)
         except Exception as e:
             log.warning("follow-up round failed: %s", e)
+    try:
+        log_rows += await _rule_gaps(w, run_id, order_id, people, log_rows, policy_text)
+    except Exception as e:
+        log.warning("rule-gap round failed: %s", e)
     return log_rows
+
+
+RULE_RE = re.compile(r"\b([A-Z])(\d{1,2})\b")
+
+
+def _rules_in(text: str) -> set[str]:
+    return {f"{a}{n}" for a, n in RULE_RE.findall(text or "")}
+
+
+async def _rule_gaps(w, run_id, order_id, people, log_rows, policy_text) -> list[dict]:
+    """People disclose numbered rules one at a time. Rules whose number sits in a sequence the
+    answers use (R1, R2, R3, R5 ... R11) but that no answer has stated yet are asked about by
+    number, one person at a time, until someone states them. Then each person is asked once for
+    anything not covered yet."""
+    said = set()
+    for r in log_rows:
+        said |= _rules_in(r.get("answer", ""))
+    seen = said | _rules_in(policy_text)
+    by_prefix: dict[str, set[int]] = {}
+    for rid in seen:
+        by_prefix.setdefault(rid[0], set()).add(int(rid[1:]))
+    gaps = []
+    for pre, nums in by_prefix.items():
+        if len(nums & {int(x[1:]) for x in said if x[0] == pre}) < 3:
+            continue  # not a numbering the people use
+        for n in range(1, max(nums) + 3):
+            if f"{pre}{n}" not in said:
+                gaps.append(f"{pre}{n}")
+    ids = [p["id"] for p in people if p.get("id")]
+    if not ids:
+        return []
+    rows: list[dict] = []
+    start = len(log_rows) + 1
+    asked: dict[str, set] = {g: set() for g in gaps}
+    for rnd in range(min(len(ids), 4)):
+        todo = [g for g in gaps if g not in said]
+        if not todo:
+            break
+        qs = []
+        for i, g in enumerate(todo):
+            pid = ids[(i + rnd) % len(ids)]
+            if pid in asked[g]:
+                continue
+            asked[g].add(pid)
+            qs.append({"persona_id": pid, "topic": f"rule {g}", "rule": g,
+                       "question": f"What does rule {g} say exactly, and when does it apply?"})
+        room = HARD_CAP - len(log_rows) - len(rows) - len(ids)
+        if room <= 0:
+            break
+        got = await _ask_all(w, run_id, order_id, qs[:room], start=start + len(rows))
+        rows += got
+        for r in got:
+            said |= _rules_in(r.get("answer", ""))
+    closing = [{"persona_id": pid, "topic": "anything else", "rule": None,
+                "question": "Is there any rule, exception or edge case we have not covered yet?"} for pid in ids]
+    if HARD_CAP - len(log_rows) - len(rows) >= len(closing):
+        rows += await _ask_all(w, run_id, order_id, closing, start=start + len(rows))
+    log.info("rule gaps: asked %d, still unstated %s", len(rows), sorted(g for g in gaps if g not in said))
+    return rows
 
 
 def _clean(data, people) -> list[dict]:

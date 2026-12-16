@@ -71,3 +71,27 @@ def test_world_envelopes_unwrapped():
     assert _unwrap({"ok": True, "data": inner}) == inner
     assert _unwrap(inner) == inner
     assert _unwrap({"status": "open", "text": "x"}) == {"status": "open", "text": "x"}
+
+
+def test_rule_gap_round_asks_unstated_rules(monkeypatch):
+    import asyncio
+    from harness.discovery import interview as iv
+
+    class F:
+        async def call_retry(self, tool, args):
+            q, pid = args["question"], args["persona_id"]
+            if "R4" in q and pid == "tomas":
+                return {"answer": "R4 Final sale. Final-sale items are not returnable."}
+            return {"answer": "Ask me about money."}
+
+    class W:
+        factory = F()
+
+    monkeypatch.setattr(iv.store, "execute", lambda *a, **k: None)
+    rows = [{"answer": f"R{n} something"} for n in (1, 2, 3, 5)]
+    people = [{"id": "rosa"}, {"id": "tomas"}]
+    got = asyncio.run(iv._rule_gaps(W(), "run", "o", people, rows, ""))
+    asked = [(r["persona_id"], r["rule"]) for r in got]
+    assert ("tomas", "R4") in asked
+    assert any("R4 Final sale" in r["answer"] for r in got)
+    assert sum(1 for r in got if r["rule"] == "R4") <= 2  # stops once stated
