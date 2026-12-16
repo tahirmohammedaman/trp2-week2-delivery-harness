@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import shutil
+import time
 from pathlib import Path
 
 from ..config import redact, settings
@@ -42,40 +43,121 @@ def _is_write(t: dict) -> bool:
     return "idempotency_key" in props
 
 
+def _harvest(obj, ids: set, emails: set) -> None:
+    """Ids and emails inside a tool answer, to probe related tools with real values."""
+    text = json.dumps(obj, default=str)
+    ids.update(re.findall(r"\b[A-Za-z]{1,6}-[A-Za-z0-9]{1,10}\b", text))
+    ids.update(re.findall(r"\b[A-Z]{1,6}\d{2,8}\b", text))
+    emails.update(re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", text))
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(v, str) and (k == "id" or k.endswith("_id") or k in ("customer", "page")) and 0 < len(v) < 60:
+                ids.add(v)
+            elif isinstance(v, (dict, list)):
+                _harvest_ids_only(v, ids)
+    elif isinstance(obj, list):
+        _harvest_ids_only(obj, ids)
+
+
+def _harvest_ids_only(obj, ids: set) -> None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(v, str) and (k == "id" or k.endswith("_id") or k.endswith("_ids")) and 0 < len(v) < 60:
+                ids.add(v)
+            elif isinstance(v, list) and k.endswith("_ids"):
+                ids.update(str(x) for x in v if isinstance(x, (str, int)))
+            elif isinstance(v, (dict, list)):
+                _harvest_ids_only(v, ids)
+    elif isinstance(obj, list):
+        for x in obj:
+            _harvest_ids_only(x, ids)
+
+
+def _is_error(res) -> bool:
+    if not isinstance(res, dict):
+        return False
+    if res.get("ok") is False or res.get("isError"):
+        return True
+    data = res.get("data") if isinstance(res.get("data"), dict) else res
+    if isinstance(data, dict) and data.get("status") == "error":
+        return True
+    inner = data.get("response") if isinstance(data, dict) else None
+    return isinstance(inner, dict) and set(inner) == {"error"}
+
+
+def _rank(arg: str, pool: set) -> list:
+    """Candidates for an argument, best guess first: a prefix sharing the argument's first letter
+    (ticket_id -> TK-..., order_id -> HO-/O-...), then the rest. Rule ids (R1, R10) last."""
+    a = arg.lower()
+    def score(v):
+        head = re.split(r"[-\d]", v, 1)[0].lower()
+        s = 0
+        if head and a[:1] in head:
+            s -= 2
+        if head and head[:1] == a[:1]:
+            s -= 1
+        if re.fullmatch(r"[A-Z]\d{1,3}", v):  # rule-like ids R1, E10
+            s += 5
+        return (s, v)
+    return sorted(pool, key=score)
+
+
 async def probe_samples(w, tools: list[dict], corpus: str, limit_per_tool: int = 2) -> dict:
-    """Call read tools on the PRACTICE copy (factory token) with ids found in the interview, to
-    give the builder real response shapes. Writes are never called here."""
+    """Call read tools on the PRACTICE copy (factory token) with ids found in the interview and in
+    earlier answers, to give the builder real response shapes. Writes are never called here. Only
+    successful answers count toward the limit; at most one error answer is kept per tool."""
+    from ..kit.runtime.context import _unwrap
     ids = set(re.findall(r"\b[A-Z]{1,6}-?\d{2,8}\b", corpus))
     emails = set(re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", corpus))
     samples: dict[str, list] = {}
-    for t in service_tools(tools):
-        if _is_write(t):
-            continue
-        props = list(((t.get("inputSchema") or {}).get("properties") or {}).keys())
-        required = (t.get("inputSchema") or {}).get("required") or props
-        cands: list[dict] = []
-        if not required:
-            cands = [{}]
-        elif len(required) == 1:
-            arg = required[0]
-            pool = emails if ("email" in arg or "customer" in arg) else ids
-            cands = [{arg: v} for v in sorted(pool)[:12]]
-        elif set(required) <= {"customer", "days"}:
-            cands = [{"customer": v, "days": 90} for v in sorted(emails | ids)[:8]]
-        got = []
-        for args in cands:
-            if len(got) >= limit_per_tool:
-                break
-            try:
-                res = await w.factory.call(t["name"], args, timeout_s=15)
-                # the shape app code sees through ctx.read: transport envelopes removed
-                from ..kit.runtime.context import _unwrap
-                got.append({"args": args, "response": redact(_unwrap(res))})
-            except Exception:
+    tried: set = set()
+    reads = [t for t in service_tools(tools) if not _is_write(t)]
+    # tools without required args (lists) first: their answers seed the id pool
+    reads.sort(key=lambda t: len((t.get("inputSchema") or {}).get("required") or []))
+    deadline = time.time() + 90
+    for _pass in range(2):
+        for t in reads:
+            got = samples.setdefault(t["name"], [])
+            ok_n = sum(1 for g in got if not g.get("error"))
+            if ok_n >= limit_per_tool or time.time() > deadline:
                 continue
-        if got:
-            samples[t["name"]] = got
-    log.info("samples: %s", {k: len(v) for k, v in samples.items()})
+            props = list(((t.get("inputSchema") or {}).get("properties") or {}).keys())
+            required = (t.get("inputSchema") or {}).get("required") or props
+            if not required:
+                cands = [{}]
+            elif len(required) == 1:
+                arg = required[0]
+                pool = emails if ("email" in arg or "customer" in arg) and emails else ids
+                if "customer" in arg:
+                    pool = pool | {i for i in ids if i.lower().startswith("c")}
+                cands = [{arg: v} for v in _rank(arg, pool)[:25]]
+            elif set(required) <= {"customer", "days"}:
+                cands = [{"customer": v, "days": 90} for v in _rank("customer", emails | ids)[:12]]
+            else:
+                cands = []
+            errs = sum(1 for g in got if g.get("error"))
+            for args in cands:
+                if ok_n >= limit_per_tool or time.time() > deadline:
+                    break
+                sig = (t["name"], json.dumps(args, sort_keys=True))
+                if sig in tried:
+                    continue
+                tried.add(sig)
+                try:
+                    res = await w.factory.call(t["name"], args, timeout_s=15)
+                except Exception:
+                    continue
+                if _is_error(res):
+                    if errs < 1:
+                        got.append({"args": args, "response": redact(_unwrap(res)), "error": True})
+                        errs += 1
+                    continue
+                _harvest(_unwrap(res), ids, emails)
+                # the shape app code sees through ctx.read: transport envelopes removed
+                got.append({"args": args, "response": redact(_unwrap(res))})
+                ok_n += 1
+    samples = {k: v for k, v in samples.items() if v}
+    log.info("samples: %s", {k: f"{sum(1 for g in v if not g.get('error'))} ok" for k, v in samples.items()})
     return samples
 
 

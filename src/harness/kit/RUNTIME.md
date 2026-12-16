@@ -32,8 +32,10 @@ same decision and must not act twice.
 ## `ctx` API
 
 - `await ctx.read(tool, args) -> dict`: world read; retries 503s with backoff. Answers are
-  unwrapped from `{"ok":..., "data":...}`. Raises `runtime.mcp_http.McpError` (`.code`, `.message`)
-  on a definite error (e.g. not_found).
+  the tool's own answer: transport envelopes (`{"ok", "data", "error", "grade"}` and
+  `{"status", "replayed", "response", "tool"}`) are already removed. An unknown id comes back as
+  `{"error": "ticket_unknown"}` (or raises `runtime.mcp_http.McpError` with `.code`, `.message`):
+  check for an `"error"` key before reading fields.
 - `await ctx.act(tool, args, key="ticket:T1:refund:L1") -> dict`: world WRITE, done at most once
   per key; the runtime adds `idempotency_key` scoped by run. Build keys from stable ids only
   (ticket id, action, line id). NEVER from request_id, time, or version. A second call with the
