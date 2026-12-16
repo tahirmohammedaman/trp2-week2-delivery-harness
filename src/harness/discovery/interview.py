@@ -24,7 +24,10 @@ HARD_CAP = 57               # all rounds together; the world refuses past 60
 
 PLAN_SYSTEM = """You plan a requirements interview for software that a client will run on live customer traffic.
 You are given the client's request, the people you can ask (id, name, role, suggested questions) and any policy text.
-Write specific questions, ONE topic per question, each under 400 characters, each addressed to the person whose role owns it.
+Write SHORT questions (under 15 words, like "How do we handle gift returns?"), ONE topic per question, each
+addressed to the person whose role owns it. People answer by topic: a long question naming several topics gets the
+answer for one of them, so never combine topics, and give every question a DIFFERENT topic word (gifts, final sale,
+missing parts, kits, rounding, tax, store credit, exchanges, identification, statuses, replies, duplicates, outages...).
 Name the rule or clause a question is about when you know it (e.g. "R7 incomplete returns: ...").
 Start from each person's suggested questions (rephrase them to be specific). Then cover, for EVERY rule or business
 decision the app must make: the exact numbers and thresholds, whether boundaries are inclusive (e.g. is day 30 inside?),
@@ -42,7 +45,8 @@ FOLLOW_SYSTEM = """You review an interview log for building client software and 
 Find: rules with a missing number or boundary, contradictions between people, vague answers, outcomes with no stated
 customer reply or final status, money paths with unclear order of deductions or caps, approval paths with no rejected
 branch, and anything a person hinted at but did not explain. Do not repeat a question already answered clearly.
-ONE topic per question, under 400 characters, addressed to the right person. Reply as JSON:
+SHORT questions (under 15 words), ONE topic per question, a topic not asked before, addressed to the right person.
+Reply as JSON:
 {"questions": [{"persona_id": "...", "topic": "...", "rule": "R? or null", "question": "..."}]}"""
 
 
@@ -62,7 +66,11 @@ async def interview(w, order: dict, *, policy_text: str = "", product_id: str) -
            "policy_text": policy_text[:12000]}
     plan = await call_stage("discover", PLAN_SYSTEM, json.dumps(ctx, indent=1), run_id=run_id, product_id=product_id,
                             order_id=order_id, note="question plan")
-    qs = _clean(plan.result.data, people)[:ROUND1_TARGET]
+    # each person's suggested questions word for word first: they are what the people are built to answer
+    suggested = [{"persona_id": p["id"], "topic": "suggested", "rule": None, "question": q}
+                 for p in people for q in (p.get("suggested_questions") or []) if p.get("id") and q]
+    qs = suggested + _fresh(_clean(plan.result.data, people), [{**q, "answer": f"pending {i}"} for i, q in enumerate(suggested)])
+    qs = qs[:ROUND1_TARGET]
     log_rows = await _ask_all(w, run_id, order_id, qs, start=1)
     left = MAX_QUESTIONS - len(log_rows)
     if left > 0:
