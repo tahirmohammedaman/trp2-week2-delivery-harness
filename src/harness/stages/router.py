@@ -23,9 +23,9 @@ ROUTES: dict[str, dict] = {
     "discover":  {"harness": "harness.discovery", "providers": ["groq", "cerebras", "mistral", "gemini", "openrouter", "gemini-lite"], "timeout_s": 90},
     "analyse":   {"harness": "harness.mold", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 180},
     "plan":      {"harness": "harness.plan", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 180},
-    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "mistral", "cerebras", "openrouter", "gemini-lite"], "timeout_s": 300},
+    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "mistral", "cerebras", "openrouter", "gemini-lite"], "timeout_s": 240},
     # decide.py carries the money arithmetic: no lite model writes it
-    "implement_core": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "mistral", "cerebras", "openrouter"], "timeout_s": 300},
+    "implement_core": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "mistral", "cerebras", "openrouter"], "timeout_s": 240},
     "examine":   {"harness": "examiner", "providers": ["groq", "cerebras", "mistral", "openrouter"], "timeout_s": 120},
     "audit":     {"harness": "harness.examiner (audit)", "providers": ["groq", "cerebras", "mistral", "gemini-lite", "openrouter"], "timeout_s": 120},
     "change":    {"harness": "harness.change", "providers": ["groq", "cerebras", "mistral", "gemini-lite"], "timeout_s": 30},

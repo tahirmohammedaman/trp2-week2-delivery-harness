@@ -28,7 +28,7 @@ def _models(env: str, default: str) -> list[str]:
 
 DEFAULT_MODELS = {
     "gemini": _models("HARNESS_GEMINI_MODELS", "gemini-3.8-flash,gemini-3.5-flash,gemini-flash-latest,gemini-flash-lite-latest"),
-    "gemini-pro": _models("HARNESS_GEMINI_PRO_MODELS", "gemini-3.8-flash,gemini-3.5-flash,gemini-flash-latest,gemini-flash-lite-latest"),
+    "gemini-pro": _models("HARNESS_GEMINI_PRO_MODELS", "gemini-3.5-flash,gemini-3.8-flash,gemini-flash-latest"),
     "gemini-lite": _models("HARNESS_GEMINI_LITE_MODELS", "gemini-flash-lite-latest,gemini-3.1-flash-lite"),
     "groq": _models("HARNESS_GROQ_MODELS", "openai/gpt-oss-120b,qwen/qwen3.8-27b"),
     "mistral": _models("HARNESS_MISTRAL_MODELS", "devstral-medium-latest,mistral-medium-latest,codestral-latest,mistral-small-latest"),
