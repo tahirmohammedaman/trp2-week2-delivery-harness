@@ -52,3 +52,11 @@ def test_followups_skip_repeats_and_stock_answer_people():
           {"persona_id": "ivy", "question": "For a $150 ticket, show the calculation steps"},
           {"persona_id": "ivy", "question": "Which statuses exist?"}]
     assert _fresh(qs, rows) == [{"persona_id": "ivy", "question": "Which statuses exist?"}]
+
+
+def test_extract_file_formats():
+    from harness.build.builder import extract_file
+    body = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue(True)\n"
+    assert extract_file(f"=== FILE: tests/test_decide.py ===\n{body}=== END FILE ===", "tests/test_decide.py")
+    assert extract_file("```python\ndef decide(f, r, p):\n    return {}\n```", "app/decide.py")
+    assert extract_file("def helper():\n    pass\n", "app/decide.py") is None  # no decide() in it

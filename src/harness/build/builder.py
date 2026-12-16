@@ -87,9 +87,9 @@ def extract_file(text: str, path: str) -> str | None:
             ast.parse(c)
         except SyntaxError:
             continue
-        if path.endswith("decide.py") and "def decide" not in c:
+        if path == "app/decide.py" and "def decide" not in c:
             continue
-        if path.endswith("gather.py") and "def gather" not in c:
+        if path == "app/gather.py" and "def gather" not in c:
             continue
         return c.rstrip() + "\n"
     return None
