@@ -20,15 +20,15 @@ from ..store import now_ms, store
 log = logging.getLogger("router")
 
 ROUTES: dict[str, dict] = {
-    "discover":  {"harness": "harness.discovery", "providers": ["groq", "cerebras", "mistral", "gemini", "openrouter", "gemini-lite"], "timeout_s": 90},
-    "analyse":   {"harness": "harness.mold", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 180},
-    "plan":      {"harness": "harness.plan", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 180},
-    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "mistral", "cerebras", "openrouter", "gemini-lite"], "timeout_s": 240},
+    "discover":  {"harness": "harness.discovery", "providers": ["groq", "gemini", "openrouter", "gemini-lite"], "timeout_s": 90},
+    "analyse":   {"harness": "harness.mold", "providers": ["gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 180},
+    "plan":      {"harness": "harness.plan", "providers": ["gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 180},
+    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 240},
     # decide.py carries the money arithmetic: no lite model writes it
-    "implement_core": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "mistral", "cerebras", "openrouter"], "timeout_s": 240},
-    "examine":   {"harness": "examiner", "providers": ["groq", "cerebras", "mistral", "openrouter"], "timeout_s": 120},
-    "audit":     {"harness": "harness.examiner (audit)", "providers": ["groq", "cerebras", "mistral", "gemini-lite", "openrouter"], "timeout_s": 120},
-    "change":    {"harness": "harness.change", "providers": ["groq", "cerebras", "mistral", "gemini-lite"], "timeout_s": 30},
+    "implement_core": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "openrouter"], "timeout_s": 240},
+    "examine":   {"harness": "examiner", "providers": ["groq", "openrouter"], "timeout_s": 120},
+    "audit":     {"harness": "harness.examiner (audit)", "providers": ["groq", "gemini-lite", "openrouter"], "timeout_s": 120},
+    "change":    {"harness": "harness.change", "providers": ["groq", "gemini-lite"], "timeout_s": 30},
     # small search/replace edit to decide.py; latency matters more than size here
     "change_patch": {"harness": "builder-agent (patch)", "providers": ["groq", "gemini-lite", "gemini", "openrouter"], "timeout_s": 60},
 }
@@ -40,7 +40,7 @@ PRICE_PER_MTOK: dict[str, tuple[float, float]] = {}
 def family(model: str) -> str:
     m = model.lower()
     for key, fam in (("gemini", "google"), ("gpt-oss", "openai"), ("gpt", "openai"), ("qwen", "alibaba"),
-                     ("mistral", "mistral"), ("devstral", "mistral"), ("codestral", "mistral"), ("deepseek", "deepseek"),
+                     ("mistral"), ("devstral"), ("codestral"), ("deepseek", "deepseek"),
                      ("llama", "meta"), ("claude", "anthropic")):
         if key in m:
             return fam

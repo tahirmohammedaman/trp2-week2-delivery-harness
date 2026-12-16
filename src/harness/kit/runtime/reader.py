@@ -28,7 +28,7 @@ SYSTEM = (
 
 
 class Reader:
-    def __init__(self, providers: tuple[str, ...] = ("groq", "cerebras", "gemini-lite", "mistral", "openrouter")):
+    def __init__(self, providers: tuple[str, ...] = ("groq", "gemini-lite", "openrouter")):
         self.providers = providers
 
     async def read(self, text: str, *, schema: dict, instructions: str) -> dict:

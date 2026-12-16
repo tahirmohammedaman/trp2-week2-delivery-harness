@@ -167,9 +167,10 @@ async def complete_json(provider: str, system: str, user: str, *, temperature: f
                         st.key_parked[key] = time.time() + e.retry_s
                         errors.append(f"{model}: quota")
                     except _Busy:
-                        st.model_parked[model] = time.time() + 60
+                        # overload is per request, not per hour: a short pause, then the next model
+                        st.model_parked[model] = time.time() + 15
                         errors.append(f"{model}: busy")
-                        log.info("llm %s/%s busy (parked 60s)", provider, model)
+                        log.info("llm %s/%s busy (parked 15s)", provider, model)
                         break
                     except _NoModel:
                         st.bad_models.add(model)
