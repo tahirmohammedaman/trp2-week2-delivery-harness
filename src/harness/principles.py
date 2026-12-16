@@ -12,7 +12,8 @@ DECISION PRINCIPLES (apply to every rule; the mold, the app and the checks must 
    first; if it is out of stock or declined, refund"), the app does X now (e.g. the replacement action) and not Y,
    unless the facts already say X is unavailable or was declined.
 3. ONE money movement per kind per case: never issue two refunds (or two credits) for one ticket. If a rule adds an
-   amount (e.g. a shipping fee refunded on the company's error) to a refund, it is part of that one refund; when the
-   remedy is not a refund (a replacement), only the amount the rule names is refunded, once.
+   amount (e.g. a shipping fee refunded on the company's error) to a refund, it is part of that ONE refund. A
+   replacement or exchange is a remedy in kind: it comes with what the rule names (e.g. a free return label) and NO
+   refund of the item or of any fee.
 4. Money moves only when a rule requires it and every required fact is present; otherwise ask or hand to a person.
 """

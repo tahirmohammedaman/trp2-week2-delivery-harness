@@ -96,55 +96,71 @@ def _rules_in(text: str) -> set[str]:
     return {f"{a}{n}" for a, n in RULE_RE.findall(text or "")}
 
 
+TITLE_RE = re.compile(r"\b([A-Z]\d{1,2})\s+([A-Z][A-Za-z' -]{2,40}?)\.")
+HINT_RE = re.compile(r"[Aa]sk me about ([^.?!]+)")
+
+
+def _hint_topics(answer: str) -> list[str]:
+    """Topics a person offers in a fallback answer: 'Ask me about approvals, limits, fees or repeat refunds'."""
+    m = HINT_RE.search(answer or "")
+    if not m:
+        return []
+    raw = re.split(r",|\bor\b|\band\b", re.sub(r"\band I'll.*$|\bI'll.*$", "", m.group(1)))
+    out = []
+    for t in raw:
+        t = re.sub(r"^(our|the|your|a|an|any)\s+", "", t.strip(" .,"), flags=re.I)
+        if 2 < len(t) < 40 and not re.search(r"specific|anything|one\b", t, re.I):
+            out.append(t)
+    return out
+
+
 async def _rule_gaps(w, run_id, order_id, people, log_rows, policy_text) -> list[dict]:
-    """People disclose numbered rules one at a time. Rules whose number sits in a sequence the
-    answers use (R1, R2, R3, R5 ... R11) but that no answer has stated yet are asked about by
-    number, one person at a time, until someone states them. Then each person is asked once for
-    anything not covered yet."""
+    """People answer by TOPIC WORDS. Two general follow-ups: (1) each rule TITLE from the policy page whose rule no
+    answer has stated yet ("How do we handle identification?"), asked to the person who states rules; (2) each topic
+    a person offers in a fallback answer ("Ask me about approvals, limits, fees or repeat refunds"), asked to that
+    person. Then each person once for anything not covered."""
     said = set()
     for r in log_rows:
         said |= _rules_in(r.get("answer", ""))
-    seen = said | _rules_in(policy_text)
-    by_prefix: dict[str, set[int]] = {}
-    for rid in seen:
-        by_prefix.setdefault(rid[0], set()).add(int(rid[1:]))
-    gaps = []
-    for pre, nums in by_prefix.items():
-        if len(nums & {int(x[1:]) for x in said if x[0] == pre}) < 3:
-            continue  # not a numbering the people use
-        for n in range(1, max(nums) + 3):
-            if f"{pre}{n}" not in said:
-                gaps.append(f"{pre}{n}")
     ids = [p["id"] for p in people if p.get("id")]
     if not ids:
         return []
+    owner_count = {pid: 0 for pid in ids}
+    for r in log_rows:
+        if r.get("persona_id") in owner_count:
+            owner_count[r["persona_id"]] += len(_rules_in(r.get("answer", "")))
+    owners = sorted(ids, key=lambda p: -owner_count[p])
+    asked_q = {(r.get("persona_id"), (r.get("question") or "").lower()) for r in log_rows}
+    qs = []
+    titles = {}
+    for rid, title in TITLE_RE.findall(policy_text or ""):
+        titles.setdefault(rid, title.strip())
+    for i, (rid, title) in enumerate(sorted(titles.items(), key=lambda kv: int(kv[0][1:]))):
+        if rid in said:
+            continue
+        for pid in owners[:2]:
+            qs.append({"persona_id": pid, "topic": title.lower(), "rule": rid,
+                       "question": f"How do we handle {title.lower()}?"})
+    for r in log_rows:
+        for t in _hint_topics(r.get("answer", "")):
+            q = {"persona_id": r["persona_id"], "topic": t.lower(), "rule": None, "question": f"How do {t.lower()} work here?"}
+            if (q["persona_id"], q["question"].lower()) not in asked_q:
+                asked_q.add((q["persona_id"], q["question"].lower()))
+                qs.append(q)
+    qs = _fresh(qs, log_rows)
+    room = HARD_CAP - len(log_rows) - len(ids)
     rows: list[dict] = []
     start = len(log_rows) + 1
-    asked: dict[str, set] = {g: set() for g in gaps}
-    for rnd in range(0):  # asking by rule number earned nothing in run 2: people answer by topic words
-        todo = [g for g in gaps if g not in said]
-        if not todo:
-            break
-        qs = []
-        for i, g in enumerate(todo):
-            pid = ids[(i + rnd) % len(ids)]
-            if pid in asked[g]:
-                continue
-            asked[g].add(pid)
-            qs.append({"persona_id": pid, "topic": f"rule {g}", "rule": g,
-                       "question": f"What does rule {g} say exactly, and when does it apply?"})
-        room = HARD_CAP - len(log_rows) - len(rows) - len(ids)
-        if room <= 0:
-            break
-        got = await _ask_all(w, run_id, order_id, qs[:room], start=start + len(rows))
-        rows += got
-        for r in got:
-            said |= _rules_in(r.get("answer", ""))
+    if room > 0 and qs:
+        rows += await _ask_all(w, run_id, order_id, qs[:room], start=start)
+    for r in rows:
+        said |= _rules_in(r.get("answer", ""))
     closing = [{"persona_id": pid, "topic": "anything else", "rule": None,
                 "question": "Is there any rule, exception or edge case we have not covered yet?"} for pid in ids]
     if HARD_CAP - len(log_rows) - len(rows) >= len(closing):
         rows += await _ask_all(w, run_id, order_id, closing, start=start + len(rows))
-    log.info("rule gaps: asked %d, still unstated %s", len(rows), sorted(g for g in gaps if g not in said))
+    log.info("topic follow-ups: asked %d; rule titles still unstated %s", len(rows),
+             sorted(r for r in titles if r not in said))
     return rows
 
 
