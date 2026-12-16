@@ -312,3 +312,9 @@ async def patch_decide(*, repo: Path, change_text: str, policies: list[dict], in
     log.info("change patch applied by %s/%s", sc.result.provider, sc.result.model)
     return True
 
+
+
+# shared reading of policy wording (see harness/principles.py)
+from ..principles import DECISION_PRINCIPLES as _DP  # noqa: E402
+SYSTEM = SYSTEM + _DP
+PATCH_SYSTEM = PATCH_SYSTEM + _DP

@@ -153,3 +153,9 @@ def test_opened_at_nested_ticket():
     assert _opened_at({"ticket": {"created_at": "2026-12-14T08:40:00-05:00"}}) == "2026-12-14T08:40:00-05:00"
     assert _opened_at({"opened_at": "2026-12-14T08:00:00Z", "ticket": {"created_at": "x"}}) == "2026-12-14T08:00:00Z"
     assert _opened_at({"ticket": {"opened_at": None}}) is None
+
+
+def test_money_tools_detected():
+    from runtime.glue import _is_money
+    assert _is_money("payments_refund") and _is_money("payments_credit")
+    assert not _is_money("payments_label") and not _is_money("payments_get_order") and not _is_money("helpdesk_reply")

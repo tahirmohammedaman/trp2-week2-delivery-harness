@@ -84,6 +84,11 @@ def _resolve(src, *, action: dict, facts: dict, plan: dict, subject: str):
     return src
 
 
+def _is_money(tool: str) -> bool:
+    t = tool.lower()
+    return any(w in t for w in ("refund", "credit")) and "get" not in t and "list" not in t
+
+
 def _opened_at(facts: dict):
     """When the ticket was opened: a time key at the top of facts, else inside a nested record
     (facts["ticket"]["created_at"]). The policy in force is chosen by this time, not the delivery's."""
@@ -135,6 +140,7 @@ def _key(spec: dict, *, action: dict, facts: dict, subject: str, idx: int, atype
 async def _execute(ctx, actions: list, *, facts: dict, plan: dict, subject: str, phase: str) -> list:
     done = []
     seen: dict[str, int] = {}
+    money_seen: dict[str, bool] = {}
     for idx, a in enumerate(actions or []):
         if not isinstance(a, dict) or not a.get("type"):
             continue
@@ -142,6 +148,14 @@ async def _execute(ctx, actions: list, *, facts: dict, plan: dict, subject: str,
         if not spec or not spec.get("tool"):
             ctx.store.log(ctx.version, "glue.unknown_action", subject=subject, action=a)
             continue
+        tool = str(spec["tool"])
+        if _is_money(tool):
+            # at most one refund and one credit per case and phase: a second one is a duplicate money movement
+            if money_seen.get(tool):
+                ctx.store.log(ctx.version, "glue.money_dropped", subject=subject, action=a, phase=phase,
+                              reason="second money movement of one kind in one case")
+                continue
+            money_seen[tool] = True
         args = {k: _resolve(v, action=a, facts=facts, plan=plan, subject=subject) for k, v in (spec.get("args") or {}).items()}
         args = {k: v for k, v in args.items() if v is not None}
         key = _key(spec, action=a, facts=facts, subject=subject, idx=idx, atype=a["type"], plan=plan)

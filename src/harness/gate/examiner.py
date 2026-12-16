@@ -220,3 +220,10 @@ def _validate(checks: list[dict], schema: dict) -> tuple[list[dict], list[dict]]
         else:
             valid.append(c)
     return valid, dropped
+
+
+# shared reading of policy wording (see harness/principles.py)
+from ..principles import DECISION_PRINCIPLES as _DP  # noqa: E402
+SYSTEM = SYSTEM + _DP
+SYSTEM_SHORT = SYSTEM_SHORT + _DP
+AUDIT_SYSTEM = AUDIT_SYSTEM + _DP

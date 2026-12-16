@@ -138,3 +138,8 @@ def mold_markdown(mold: dict, log_rows: list[dict]) -> str:
     for r in log_rows:
         lines.append(f"- **{r['qid']}** to {r['persona_id']} [{r.get('rule') or '-'}] {r['question']}\n  - {r['answer']}")
     return "\n".join(lines) + "\n"
+
+
+# shared reading of policy wording (see harness/principles.py)
+from ..principles import DECISION_PRINCIPLES as _DP  # noqa: E402
+MOLD_SYSTEM = MOLD_SYSTEM + _DP
