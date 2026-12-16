@@ -1,0 +1,29 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.pem
+secrets/
+
+# internal agent notes (never committed, never shown to reviewers)
+.private/
+CLAUDE.local.md
+.claude/settings.local.json
+
+# runtime state
+var/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.log
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
