@@ -27,7 +27,8 @@ Name the rule or clause a question is about when you know it (e.g. "R7 incomplet
 Start from each person's suggested questions (rephrase them to be specific). Then cover, for EVERY rule or business
 decision the app must make: the exact numbers and thresholds, whether boundaries are inclusive (e.g. is day 30 inside?),
 how amounts are rounded, the order in which deductions apply when several rules hit, what the customer is told,
-the final ticket/record status for each outcome, 2-3 WORKED EXAMPLES with exact amounts from each person who owns
+the final ticket/record status for each outcome (ask IT or support to LIST every status value the help desk
+accepts, spelled exactly), 2-3 WORKED EXAMPLES with exact amounts from each person who owns
 money or decisions (ask "give us a worked example: inputs and the exact result"), what test data (ids) the practice copy
 holds (ask IT), what happens when an approval is rejected, what happens on duplicates,
 retries and outages, which identifiers count as a match, what goes to a person and how, what changes seasonally or is

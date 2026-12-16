@@ -23,8 +23,11 @@ ROUTES: dict[str, dict] = {
     "discover":  {"harness": "harness.discovery", "providers": ["groq", "cerebras", "mistral", "gemini", "openrouter", "gemini-lite"], "timeout_s": 90},
     "analyse":   {"harness": "harness.mold", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 180},
     "plan":      {"harness": "harness.plan", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 180},
-    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 300},
+    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "mistral", "cerebras", "openrouter", "gemini-lite"], "timeout_s": 300},
+    # decide.py carries the money arithmetic: no lite model writes it
+    "implement_core": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "mistral", "cerebras", "openrouter"], "timeout_s": 300},
     "examine":   {"harness": "examiner", "providers": ["groq", "cerebras", "mistral", "openrouter"], "timeout_s": 120},
+    "audit":     {"harness": "harness.examiner (audit)", "providers": ["groq", "cerebras", "mistral", "gemini-lite", "openrouter"], "timeout_s": 120},
     "change":    {"harness": "harness.change", "providers": ["groq", "cerebras", "mistral", "gemini-lite"], "timeout_s": 30},
 }
 
@@ -70,12 +73,12 @@ async def call_stage(stage: str, system: str, user: str, *, run_id: str | None, 
     if res is not None:
         pin, pout = PRICE_PER_MTOK.get(res.provider, (0.0, 0.0))
         cost = (res.tokens_in * pin + res.tokens_out * pout) / 1e6
-        lid = store.ledger(run_id=run_id, product_id=product_id, order_id=order_id, stage=stage, harness=route["harness"],
+        lid = store.ledger(run_id=run_id, product_id=product_id, order_id=order_id, stage=stage.split("_")[0], harness=route["harness"],
                            model=f"{res.provider}/{res.model}", tokens_in=res.tokens_in, tokens_out=res.tokens_out,
                            cost_usd=cost, started_ms=started, ended_ms=now_ms(), outcome="ok",
                            notes=(note + (f" (after {attempt} chain attempts)" if attempt > 1 else ""))[:500])
         return StageCall(res, lid)
-    store.ledger(run_id=run_id, product_id=product_id, order_id=order_id, stage=stage, harness=route["harness"],
+    store.ledger(run_id=run_id, product_id=product_id, order_id=order_id, stage=stage.split("_")[0], harness=route["harness"],
                  model="none", tokens_in=0, tokens_out=0, cost_usd=0.0, started_ms=started, ended_ms=now_ms(),
                  outcome="error", notes=("; ".join(errors[-4:]))[:500])
     raise RuntimeError(f"stage {stage}: no provider answered ({time.time() - t0:.0f}s): {errors[-4:]}")

@@ -20,8 +20,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REH = ROOT / "var" / "rehearsal"
-if "--keep" not in sys.argv and REH.exists():
+# --reuse: keep the last built app (products/, checks/), drop harness state, skip straight to deploy + traffic
+REUSE = "--reuse" in sys.argv
+if "--keep" not in sys.argv and not REUSE and REH.exists():
     shutil.rmtree(REH)
+if REUSE:
+    for f in (list(REH.glob("harness.sqlite*")) + list(REH.glob("runs")) + list(REH.glob("products/*/state"))
+              + list(REH.glob("products/*/releases"))):
+        shutil.rmtree(f) if f.is_dir() else f.unlink()
 REH.mkdir(parents=True, exist_ok=True)
 os.environ.update({"HARNESS_VAR_DIR": str(REH), "HARNESS_PRODUCTS_DIR": str(REH / "products"),
                    "HARNESS_CHECKS_DIR": str(REH / "checks"), "HARNESS_ALLOW_LOCAL_WORLD": "1",
@@ -73,6 +79,21 @@ async def main():
     from harness.frontdoor.dispatch import FrontDoor
     from harness.orders import OrderManager
     from harness.pipeline import Pipeline
+    if REUSE:
+        import harness.stages.new_product as np_mod
+        from harness.deploy import supervisor
+        from harness.stages.common import product_repo, vendor_runtime
+
+        async def reuse_build(pipe, order, world_):
+            run_id, order_id, pid_ = order["run_id"], order["order_id"], order["product_id"]
+            repo = product_repo(pid_)
+            vendor_runtime(repo)  # fresh harness kit; app/ is the agent's last build, untouched
+            supervisor.stage_release(repo, pid_, "1.0.0")
+            app_ = await supervisor.start_version(run_id=run_id, product_id=pid_, version="1.0.0", world=world_,
+                                                  commit_sha="reuse")
+            await supervisor.switch(pipe.traffic, run_id=run_id, product_id=pid_, app=app_, order_id=order_id)
+            pipe.orders.set_state(run_id, order_id, "live", "released", "reused last build", release="1.0.0")
+        np_mod.run_new_product = reuse_build
     from harness.store import store
     from harness.traffic.router import TrafficRouter
 
@@ -164,5 +185,13 @@ async def main():
                                                    default=str))
 
 
+async def _main_and_cleanup():
+    try:
+        await main()
+    finally:
+        from harness.deploy import supervisor
+        supervisor.stop_all()  # app processes must not outlive the rehearsal
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(_main_and_cleanup())

@@ -13,6 +13,7 @@ The product's own code lives in app/handlers.py:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
 import json
 import logging
@@ -161,12 +162,17 @@ async def health(request: Request) -> JSONResponse:
                          "policies": [p.get("version") for p in policies]})
 
 
-async def _startup() -> None:
-    asyncio.create_task(_reconcile_loop())
+@contextlib.asynccontextmanager
+async def _lifespan(_app):
+    task = asyncio.create_task(_reconcile_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
 
 
 app = Starlette(routes=[Route("/deliver", deliver, methods=["POST"]), Route("/webhook", webhook, methods=["POST"]),
-                        Route("/health", health)], on_startup=[_startup])
+                        Route("/health", health)], lifespan=_lifespan)
 
 
 def main() -> None:

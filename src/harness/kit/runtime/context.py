@@ -37,6 +37,7 @@ class Ctx:
         self.run_id = run_id
         self.product_id = product_id
         self.version = version
+        self._texts: dict[str, str] = {}  # id -> top-level text of the last record read with that id
         self.policies = sorted(policies, key=lambda p: (p.get("effective_from") or ""))
         self.mold = mold
         self.reader = reader
@@ -62,6 +63,10 @@ class Ctx:
             # a definite refusal (e.g. exceeds_remaining): record it, do not retry blindly
             self.store.x("INSERT OR REPLACE INTO effects(key, tool, args, result, error, at_ms, version) VALUES (?,?,?,?,?,?,?)",
                          (full_key, tool, json.dumps(a), None, f"{e.code}: {e.message}", now_ms(), self.version))
+            if tool.endswith("set_status"):
+                # a refused status value must not abort the money, reply and note actions of the same case
+                self.store.log(self.version, "status.refused", tool=tool, args=_safe(a), error=f"{e.code}: {e.message}")
+                return {"error": e.code, "message": e.message, "ignored": True}
             raise
         self.store.x("INSERT OR REPLACE INTO effects(key, tool, args, result, error, at_ms, version) VALUES (?,?,?,?,?,?,?)",
                      (full_key, tool, json.dumps(a), json.dumps(res, default=str), None, now_ms(), self.version))
@@ -85,7 +90,12 @@ class Ctx:
             try:
                 res = await self.world.call(tool, args)
                 self.store.log(self.version, "world.call", tool=tool, args=_safe(args), result=res)
-                return _unwrap(res)
+                out = _unwrap(res)
+                if isinstance(out, dict) and isinstance(out.get("text"), str) and out["text"].strip():
+                    for v in args.values():
+                        if isinstance(v, str) and v and len(v) < 80:
+                            self._texts[v] = out["text"]
+                return out
             except McpTransportError as e:
                 last = e
             except McpError as e:
@@ -157,6 +167,9 @@ class Ctx:
 
     # ---- reading customer text ------------------------------------------------------------
     async def read_text(self, subject: str, text: str, *, schema: dict, instructions: str) -> dict:
+        if not (text or "").strip():
+            # safety net: the record for this subject was read earlier; its top-level text is the customer's message
+            text = self._texts.get(str(subject), "") or text
         h = hashlib.sha256((text or "").encode()).hexdigest()
         r = self.store.one("SELECT reading FROM readings WHERE subject=?", (subject,))
         if r:

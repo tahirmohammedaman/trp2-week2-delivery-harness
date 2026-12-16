@@ -82,6 +82,7 @@ async def write_checks(*, mold: dict, interface: dict, policies: list[dict], che
         for c in data.get("checks", []):
             if isinstance(c, dict) and isinstance(c.get("facts"), dict):
                 c["group"] = name
+                c["_model"] = sc.result.model
                 c["authority"] = "example" if name == "examples" else "examiner"
                 all_checks.append(c)
 
@@ -89,16 +90,90 @@ async def write_checks(*, mold: dict, interface: dict, policies: list[dict], che
     for i, c in enumerate(all_checks):
         c["id"] = f"C{i + 1:03d}"
     valid, dropped = _validate(all_checks, interface.get("facts_schema") or {})
+    verified, disputed, audit_models = await _audit(valid, base, rules, examples, policies, iface,
+                                                    run_id=run_id, product_id=product_id, order_id=order_id, tag=tag)
+    min_verified = 10
+    if len(verified) >= min_verified:
+        valid = verified
+    else:
+        log.warning("examiner: only %d checks verified; keeping all %d (disputes recorded)", len(verified), len(valid))
     out = {"product_id": product_id, "run_id": run_id, "tag": tag, "examiner_models": sorted(models_used),
-           "builder_family_avoided": avoid, "checks": valid, "dropped": dropped, "errors": errors}
+           "auditor_models": sorted(audit_models), "builder_family_avoided": avoid, "checks": valid,
+           "verified": len(verified), "disputed": len(disputed), "dropped": dropped, "errors": errors}
     d = checks_dir / product_id
     d.mkdir(parents=True, exist_ok=True)
+    (d / f"checks-disputed-{tag}.json").write_text(json.dumps(disputed, indent=1))
     (d / "checks.json").write_text(json.dumps(out, indent=1))
     (d / f"checks-{tag}.json").write_text(json.dumps(out, indent=1))
-    log.info("examiner: %d checks (%d dropped, %d errors)", len(valid), len(dropped), len(errors))
+    log.info("examiner: %d checks in the gate (%d verified, %d disputed, %d dropped, %d errors)",
+             len(valid), len(verified), len(disputed), len(dropped), len(errors))
     if not valid:
         raise RuntimeError(f"examiner wrote no usable checks: {errors[:3]}")
     return out
+
+
+AUDIT_SYSTEM = """You are an independent AUDITOR. For each CASE apply the client's rules (MOLD, POLICIES) to its facts
+and reading and compute the result yourself. Apply EVERY rule that touches the result (fees, deductions, caps, rounding
+half up to integer minor units, approval limits, hand-offs to a person, identification). Use the enum values of the
+INTERFACE plan_schema. Write "work" (real arithmetic) BEFORE the result fields.
+Reply as compact JSON: {"results": [{"id": "...", "work": "...", "outcome": "...", "status": "...",
+ "approval_required": true|false, "approval_amount": int, "money": {"<action type>": total minor units}}]}"""
+
+
+async def _audit(checks: list[dict], base: dict, rules: list, examples: list, policies: list[dict], iface: dict, *,
+                 run_id: str, product_id: str, order_id: str, tag: str, batch: int = 8):
+    """Second opinion on every check, computed blind (the auditor never sees `expect`).
+    A check is kept for the gate only when both agree on every field the examiner asserted."""
+    from ..stages.router import family
+    mold = dict(base, rules=rules, examples=examples)
+    pols = [{"version": p["version"], "effective_from": p["effective_from"], "params": p["params"]} for p in policies]
+    verified, disputed, models = [], [], set()
+    sem = asyncio.Semaphore(2)
+
+    async def one(group):
+        cases = [{"id": c["id"], "policy_version": c.get("policy_version", "1"), "facts": c["facts"],
+                  "reading": c.get("reading") or {}} for c in group]
+        user = json.dumps({"MOLD": mold, "POLICIES": pols, "INTERFACE": {"plan_schema": iface.get("plan_schema")},
+                           "CASES": cases}, separators=(",", ":"))
+        writer = {c.get("_model", "") for c in group}
+        avoid = family(next(iter(writer))) if len(writer) == 1 and next(iter(writer)) else None
+        async with sem:
+            try:
+                sc = await call_stage("audit", AUDIT_SYSTEM, user, run_id=run_id, product_id=product_id,
+                                      order_id=order_id, max_tokens=6000, temperature=0.0,
+                                      note=f"audit {tag} {group[0]['id']}..{group[-1]['id']}", avoid_family=avoid)
+            except Exception as e:
+                for c in group:
+                    disputed.append(dict(c, dispute={"audit_error": str(e)[:200]}))
+                return
+        models.add(f"{sc.result.provider}/{sc.result.model}")
+        data = sc.result.data if isinstance(sc.result.data, dict) else {}
+        got = {str(r.get("id")): r for r in data.get("results", []) if isinstance(r, dict)}
+        for c in group:
+            diff = _disagreement(c.get("expect") or {}, got.get(c["id"]))
+            c["audit"] = {"model": f"{sc.result.provider}/{sc.result.model}", "agree": not diff}
+            (disputed if diff else verified).append(dict(c, dispute=diff) if diff else c)
+
+    await asyncio.gather(*(one(checks[i:i + batch]) for i in range(0, len(checks), batch)))
+    order = {c["id"]: i for i, c in enumerate(checks)}
+    verified.sort(key=lambda c: order.get(c["id"], 0))
+    return verified, disputed, models
+
+
+def _disagreement(expect: dict, got: dict | None) -> dict:
+    if not got:
+        return {"missing": "auditor gave no result"}
+    diff = {}
+    for k in ("outcome", "status", "approval_required"):
+        if k in expect and expect[k] != got.get(k):
+            diff[k] = [expect[k], got.get(k)]
+    if expect.get("approval_required") and "approval_amount" in expect and expect["approval_amount"] != got.get("approval_amount"):
+        diff["approval_amount"] = [expect["approval_amount"], got.get("approval_amount")]
+    em, gm = expect.get("money") or {}, got.get("money") or {}
+    for t, v in em.items():
+        if v != gm.get(t):
+            diff[f"money.{t}"] = [v, gm.get(t)]
+    return diff
 
 
 def _groups(rules: list[dict], size: int = 2) -> list[list[dict]]:

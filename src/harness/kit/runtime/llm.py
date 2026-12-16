@@ -9,6 +9,7 @@ Returns the parsed answer plus usage so the caller can write a ledger row.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -90,6 +91,10 @@ class LlmResult:
     tokens_in: int = 0
     tokens_out: int = 0
     seconds: float = 0.0
+
+
+# per-task Gemini thinking level (latency-critical paths such as the change set it to "low")
+THINKING: contextvars.ContextVar[str | None] = contextvars.ContextVar("gemini_thinking", default=None)
 
 
 @dataclass
@@ -233,8 +238,9 @@ async def _gemini(client, key, model, system, user, temperature, max_tokens, jso
     }
     if json_mode:
         body["generationConfig"]["responseMimeType"] = "application/json"
-    if os.environ.get("HARNESS_GEMINI_THINKING") and "lite" not in model:
-        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": os.environ["HARNESS_GEMINI_THINKING"]}
+    level = THINKING.get() or os.environ.get("HARNESS_GEMINI_THINKING")
+    if level and "lite" not in model:
+        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": level}
     resp = await client.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                              headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=body)
     _check(resp)

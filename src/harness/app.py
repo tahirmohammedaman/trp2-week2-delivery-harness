@@ -39,7 +39,11 @@ async def serve() -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, relay.stop)
-    await relay.run()
+    try:
+        await relay.run()
+    finally:
+        from .deploy import supervisor
+        supervisor.stop_all()  # app versions do not outlive the harness (a restart restores them)
 
 
 def main() -> None:

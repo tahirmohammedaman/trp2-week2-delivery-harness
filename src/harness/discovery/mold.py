@@ -33,7 +33,9 @@ Output ONE JSON object with these keys:
 - "examples": [{"id": "E1", "given": "...", "expected": "... with exact amounts in minor units ...", "rules": ["R1"]}]
    from the request, the brief or the people. Keep every example the people or brief gave, exactly.
 - "reply_style": {"signature": "...", "tone": "...", "must_name_clause": true|false};
-- "statuses": {"outcome name": "status value"} using the help desk's exact status values;
+- "statuses": {"outcome name": "status value"} using ONLY status values that appear verbatim in the people's answers,
+  the policy text or the tool schemas (never invent one such as "pending" or "escalated"; a case handed to a person
+  uses the value the people name for that); also "valid_statuses": [every status value named];
 - "success": {"metric": "...", "target": "..."};
 - "open_questions": ["... what you would still confirm with the client ..."].
 Only use facts from the interview, the request and the policy text; when none exists, choose a safe default and mark it

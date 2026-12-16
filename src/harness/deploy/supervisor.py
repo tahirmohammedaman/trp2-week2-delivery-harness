@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import shutil
 import socket
 import subprocess
@@ -60,10 +61,12 @@ async def start_version(*, run_id: str, product_id: str, version: str, world: di
         "WORLD_MCP_URL": str(world.get("mcp_url") or ""), "WORLD_TOKEN": str(world.get("app_token") or ""),
         "STATE_DB": str(state_db(product_id, run_id)), "PYTHONPATH": str(d), "PYTHONDONTWRITEBYTECODE": "1",
     })
+    _kill_stale(product_id, version)
     logf = open(d / "server.log", "a")
     proc = subprocess.Popen([sys.executable, "-m", "runtime.server"], cwd=str(d), env=env, stdout=logf,
                             stderr=subprocess.STDOUT, start_new_session=True)
     _procs[(run_id, product_id, version)] = proc
+    _pidfile(product_id, version).write_text(str(proc.pid))
     app = AppVersion(version=version, port=port, commit_sha=commit_sha)
     ok = await wait_healthy(app, timeout_s=25)
     if not ok:
@@ -125,6 +128,25 @@ async def restore_live(pipeline) -> None:
             continue
         await pipeline.traffic.switch_live(r["run_id"], r["product_id"], app)
         log.info("restored %s %s on %d", r["product_id"], r["version"], r["port"])
+
+
+def _pidfile(product_id: str, version: str) -> Path:
+    d = settings.var_dir / "pids"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{product_id}-{version}.pid"
+
+
+def _kill_stale(product_id: str, version: str) -> None:
+    """A version left running by an earlier harness process would act beside the new one: stop it."""
+    f = _pidfile(product_id, version)
+    try:
+        pid = int(f.read_text().strip())
+        cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
+        if b"runtime.server" in cmd:
+            os.kill(pid, signal.SIGTERM)
+            log.warning("stopped stale %s %s (pid %d)", product_id, version, pid)
+    except (OSError, ValueError):
+        pass
 
 
 def stop_all() -> None:
