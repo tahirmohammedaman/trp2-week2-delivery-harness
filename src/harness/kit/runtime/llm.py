@@ -151,7 +151,8 @@ async def complete_json(provider: str, system: str, user: str, *, temperature: f
                 if model in st.bad_models or st.model_parked.get(model, 0) > time.time():
                     continue
                 for key in keys:
-                    if st.key_parked.get(key, 0) > time.time() or time.time() >= deadline:
+                    now = time.time()
+                    if st.key_parked.get(key, 0) > now or st.key_parked.get(f"{key}|{model}", 0) > now or now >= deadline:
                         continue
                     tried = True
                     t0 = time.time()
@@ -164,7 +165,8 @@ async def complete_json(provider: str, system: str, user: str, *, temperature: f
                         log.info("llm %s/%s ok %.1fs in=%d out=%d", provider, model, res.seconds, res.tokens_in, res.tokens_out)
                         return res
                     except _Quota as e:
-                        st.key_parked[key] = time.time() + e.retry_s
+                        # rate limits and daily quotas are metered per model: park only this key for this model
+                        st.key_parked[f"{key}|{model}"] = time.time() + e.retry_s
                         errors.append(f"{model}: quota")
                     except _Busy:
                         # overload is per request, not per hour: a short pause, then the next model
