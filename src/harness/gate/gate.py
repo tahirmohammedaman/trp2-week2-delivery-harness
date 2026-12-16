@@ -1,0 +1,60 @@
+"""Gate: runs the holdout checks against a candidate in a sandbox and returns a verdict.
+
+The verdict given back to the builder holds rule ids and failure categories only, never a
+check's inputs or expected values. Money-moving checks run twice (determinism). The full
+record (which check failed) is written to the checks repository only.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections import defaultdict
+from pathlib import Path
+
+from ..build.sandbox import run_container
+
+RUNNER = Path(__file__).with_name("runner_in_container.py")
+
+
+async def run_gate(*, repo: Path, checks_dir: Path, product_id: str, version: str, run_id: str, evidence: Path) -> dict:
+    cdir = checks_dir / product_id
+    code, out, line = await run_container(
+        [(repo, "/work", "ro"), (cdir, "/checks", "ro"), (RUNNER.parent, "/gate", "ro")],
+        ["python", "/gate/runner_in_container.py"], evidence=evidence, timeout_s=180)
+    try:
+        data = json.loads(out.strip().splitlines()[-1])
+    except (json.JSONDecodeError, IndexError):
+        data = {"error": "runner_output", "detail": out[-1500:]}
+    results = data.get("results") or []
+    by_rule: dict[str, list[str]] = defaultdict(list)
+    for r in results:
+        if not r["pass"]:
+            for rule in r["rules"] or ["?"]:
+                by_rule[rule].append(r["category"])
+    n = len(results)
+    passed = sum(1 for r in results if r["pass"])
+    verdict = {
+        "version": version, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "checks": n, "passed": passed, "rate": (passed / n) if n else 0.0,
+        "money_checks_run_twice": sum(1 for r in results if r.get("money")),
+        "failed_rules": {k: sorted(set(v)) for k, v in by_rule.items()},
+        "error": data.get("error"),
+        "pass": bool(n) and passed == n and not data.get("error"),
+    }
+    rec = cdir / "gate-records"
+    rec.mkdir(parents=True, exist_ok=True)
+    (rec / f"{run_id[:8]}-{version}-{int(time.time())}.json").write_text(
+        json.dumps({"verdict": verdict, "results": results, "detail": data.get("detail"), "container": line}, indent=1))
+    return verdict
+
+
+def feedback_for_builder(verdict: dict) -> str:
+    """Only rule ids and categories: the builder must fix behaviour, not fit check data."""
+    if verdict.get("error"):
+        return f"Gate could not run your code: {verdict['error']} (does app/decide.py import with the standard library only?)"
+    lines = [f"Gate: {verdict['passed']} of {verdict['checks']} holdout checks pass. Failing rules and how they fail:"]
+    for rule, cats in sorted(verdict["failed_rules"].items()):
+        lines.append(f"- {rule}: {', '.join(cats)}")
+    lines.append("Re-read those rules, params and decisions in the mold and fix decide()/gather(); do not special-case inputs.")
+    return "\n".join(lines)

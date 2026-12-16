@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import logging
 import re
 import time
@@ -91,7 +92,8 @@ class FrontDoor:
             return "output", _accepted(existing["kind"], existing["product_id"])
         world = args.get("world") or {}
         mcp_url = str(world.get("mcp_url") or "")
-        world_mode = "live" if mcp_url.startswith("https://") else "synthetic"
+        local_ok = os.environ.get("HARNESS_ALLOW_LOCAL_WORLD") == "1" and mcp_url.startswith("http://127.0.0.1")
+        world_mode = "live" if (mcp_url.startswith("https://") or local_ok) else "synthetic"
         if kind == "change":
             product_id = str(args.get("product_id") or "") or self.orders.product_for_run(run_id) or ""
         else:

@@ -1,0 +1,178 @@
+"""Product HTTP server (one process per released version, on 127.0.0.1:$PORT).
+
+  POST /deliver   {request_id, kind, virtual_now, payload, run_id, budget_ms}
+  POST /webhook   {webhook_id, type, timestamp, data}
+  GET  /health
+
+The product's own code lives in app/handlers.py:
+  async def handle_delivery(ctx, delivery: dict) -> dict      # {"status", "summary"}
+  async def on_approval(ctx, hold: dict, decision: str, event: dict) -> None
+  async def handle_event(ctx, event: dict) -> None            # optional: other webhooks
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import json
+import logging
+import os
+import sys
+from pathlib import Path
+
+import uvicorn
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from .context import Ctx
+from .mcp_http import McpHttpClient
+from .reader import Reader
+from .store import Store, now_ms
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+log = logging.getLogger("product")
+
+VERSION = os.environ.get("PRODUCT_VERSION", "0.0.0")
+PRODUCT_ID = os.environ.get("PRODUCT_ID", "product")
+RUN_ID = os.environ.get("RUN_ID", "local")
+WORLD_URL = os.environ.get("WORLD_MCP_URL", "")
+WORLD_TOKEN = os.environ.get("WORLD_TOKEN", "")
+STATE_DB = os.environ.get("STATE_DB", str(ROOT / "state.sqlite"))
+
+mold = json.loads((ROOT / "mold" / "mold.json").read_text())
+policies = json.loads((ROOT / "policy" / "policies.json").read_text())
+handlers = importlib.import_module("app.handlers")
+
+store = Store(STATE_DB)
+world = McpHttpClient(WORLD_URL, WORLD_TOKEN, timeout_s=30, name=f"{PRODUCT_ID}-{VERSION}") if WORLD_URL else None
+ctx = Ctx(store=store, world=world, run_id=RUN_ID, product_id=PRODUCT_ID, version=VERSION,
+          policies=policies, mold=mold, reader=Reader())
+_tasks: dict[str, asyncio.Task] = {}
+
+
+async def _run_delivery(d: dict) -> dict:
+    try:
+        out = await handlers.handle_delivery(ctx, d)
+    except Exception as e:  # a crash must never move money twice; record it and hand to a person later
+        log.exception("handle_delivery failed")
+        store.log(VERSION, "delivery.error", request_id=d.get("request_id"), error=repr(e))
+        out = {"status": "deferred", "summary": f"accepted; processing error recorded ({type(e).__name__})"}
+    if not isinstance(out, dict):
+        out = {"status": "handled", "summary": str(out)}
+    out.setdefault("status", "handled")
+    out["summary"] = str(out.get("summary", ""))[:2000]
+    store.x("UPDATE requests SET final=?, done_ms=? WHERE request_id=?", (json.dumps(out), now_ms(), d["request_id"]))
+    return out
+
+
+async def deliver(request: Request) -> JSONResponse:
+    d = await request.json()
+    rid = str(d["request_id"])
+    prev = store.one("SELECT answer, final FROM requests WHERE request_id=?", (rid,))
+    if prev and prev["answer"]:
+        return JSONResponse(json.loads(prev["answer"]))
+    budget = max(1.0, (d.get("budget_ms") or 50000) / 1000.0)
+    if rid not in _tasks:
+        store.x("INSERT OR IGNORE INTO requests(request_id, kind, subject, virtual_now, version, received_ms) VALUES (?,?,?,?,?,?)",
+                (rid, d.get("kind"), json.dumps(d.get("payload")), d.get("virtual_now"), VERSION, now_ms()))
+        ctx.virtual_now = d.get("virtual_now") or ctx.virtual_now
+        _tasks[rid] = asyncio.create_task(_run_delivery(d))
+    task = _tasks[rid]
+    try:
+        out = await asyncio.wait_for(asyncio.shield(task), timeout=budget)
+    except asyncio.TimeoutError:
+        out = {"status": "deferred", "summary": "accepted; still working (service slow); will finish in the background"}
+    answer = {**out, "served_by_version": VERSION}
+    store.x("UPDATE requests SET answer=? WHERE request_id=? AND answer IS NULL", (json.dumps(answer), rid))
+    row = store.one("SELECT answer FROM requests WHERE request_id=?", (rid,))
+    return JSONResponse(json.loads(row["answer"]))
+
+
+async def webhook(request: Request) -> JSONResponse:
+    ev = await request.json()
+    wid = str(ev.get("webhook_id") or "")
+    if wid:
+        if store.one("SELECT 1 FROM webhooks WHERE webhook_id=?", (wid,)):
+            return JSONResponse({"ok": True, "duplicate": True})
+        store.x("INSERT OR IGNORE INTO webhooks(webhook_id, type, data, received_ms, version) VALUES (?,?,?,?,?)",
+                (wid, ev.get("type"), json.dumps(ev.get("data")), now_ms(), VERSION))
+    asyncio.create_task(_handle_event(ev))
+    return JSONResponse({"ok": True})
+
+
+async def _handle_event(ev: dict) -> None:
+    try:
+        data = ev.get("data") or {}
+        if ev.get("type") == "approval.decided" and data.get("approval_id"):
+            known = await ctx.resolve_approval(str(data["approval_id"]), str(data.get("decision", "")), ev, handlers.on_approval)
+            store.log(VERSION, "approval.event", approval_id=data["approval_id"], decision=data.get("decision"), known=known)
+        elif hasattr(handlers, "handle_event"):
+            await handlers.handle_event(ctx, ev)
+        store.x("UPDATE webhooks SET done_ms=? WHERE webhook_id=?", (now_ms(), str(ev.get("webhook_id") or "")))
+    except Exception as e:
+        log.exception("event failed")
+        store.log(VERSION, "event.error", error=repr(e), event=ev)
+
+
+async def _reconcile_loop() -> None:
+    """Approval decisions can arrive before our own hold is written, or be lost: reconcile."""
+    while True:
+        await asyncio.sleep(3)
+        try:
+            for o in ctx.orphans():
+                ev = o["event"]
+                await ctx.resolve_approval(o["approval_id"], str((ev.get("data") or {}).get("decision", "")), ev,
+                                           handlers.on_approval)
+            if world is not None:
+                for h in ctx.pending_holds():
+                    if now_ms() - (h["created_ms"] or 0) < 20000:
+                        continue
+                    try:
+                        st = await ctx.read("teamchat_get_approval", {"approval_id": h["approval_id"]}, attempts=2)
+                    except Exception:
+                        continue
+                    status = _status_of(st)
+                    if status in ("approved", "rejected"):
+                        ev = {"type": "approval.decided", "data": {"approval_id": h["approval_id"], "decision": status},
+                              "source": "poll"}
+                        await ctx.resolve_approval(h["approval_id"], status, ev, handlers.on_approval)
+        except Exception:
+            log.exception("reconcile failed")
+
+
+def _status_of(st) -> str:
+    if isinstance(st, dict):
+        for k in ("status", "decision", "state"):
+            if isinstance(st.get(k), str):
+                return st[k]
+        for v in st.values():
+            if isinstance(v, dict):
+                s = _status_of(v)
+                if s:
+                    return s
+    return ""
+
+
+async def health(request: Request) -> JSONResponse:
+    return JSONResponse({"ok": True, "version": VERSION, "product_id": PRODUCT_ID,
+                         "policies": [p.get("version") for p in policies]})
+
+
+async def _startup() -> None:
+    asyncio.create_task(_reconcile_loop())
+
+
+app = Starlette(routes=[Route("/deliver", deliver, methods=["POST"]), Route("/webhook", webhook, methods=["POST"]),
+                        Route("/health", health)], on_startup=[_startup])
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8100")), log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

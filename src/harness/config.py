@@ -36,7 +36,7 @@ def _keys(prefix: str) -> list[str]:
 @dataclass
 class Settings:
     root: Path = ROOT
-    var_dir: Path = field(default_factory=lambda: ROOT / "var")
+    var_dir: Path = field(default_factory=lambda: Path(os.environ.get("HARNESS_VAR_DIR", str(ROOT / "var"))))
     simhours_base: str = field(default_factory=lambda: os.environ.get("SIMHOURS_BASE_URL", "https://simhours.10academy.org"))
     relay_key: str = field(default_factory=lambda: os.environ.get("SIMHOURS_RELAY_KEY", ""))
     harness_name: str = "tahir-delivery-harness"

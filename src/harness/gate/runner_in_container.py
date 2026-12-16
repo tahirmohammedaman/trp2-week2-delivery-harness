@@ -1,0 +1,82 @@
+"""Runs inside the gate container: /work = product repo (ro), /checks = checks dir (ro).
+Prints one JSON object: {"results": [{"id", "rules", "pass", "category", "money"}]}.
+Standard library only."""
+
+import importlib
+import json
+import sys
+import traceback
+
+sys.path.insert(0, "/work")
+
+
+def totals(plan):
+    t = {}
+    for a in plan.get("actions") or []:
+        if isinstance(a, dict) and isinstance(a.get("amount"), int):
+            t[a.get("type")] = t.get(a.get("type"), 0) + a["amount"]
+    return t
+
+
+def check_one(decide, policies, c):
+    pv = str(c.get("policy_version") or "1")
+    policy = next((p for p in policies if str(p.get("version")) == pv), policies[0])
+    if c.get("param_overrides"):
+        policy = {**policy, "params": {**policy["params"], **c["param_overrides"]}}
+    exp = c.get("expect") or {}
+    money = bool(exp.get("money") or exp.get("approval_amount"))
+    runs = 2 if money else 1
+    plans = []
+    for _ in range(runs):
+        plans.append(decide(json.loads(json.dumps(c["facts"])), json.loads(json.dumps(c.get("reading") or {})),
+                            json.loads(json.dumps(policy))))
+    if runs == 2 and json.dumps(plans[0], sort_keys=True, default=str) != json.dumps(plans[1], sort_keys=True, default=str):
+        return False, "nondeterministic", money
+    plan = plans[0]
+    if not isinstance(plan, dict):
+        return False, "plan_not_object", money
+    if "outcome" in exp and plan.get("outcome") != exp["outcome"]:
+        return False, "wrong_outcome", money
+    if "status" in exp and plan.get("status") != exp["status"]:
+        return False, "wrong_status", money
+    appr = plan.get("approval") or {}
+    if "approval_required" in exp and bool(appr.get("required")) != bool(exp["approval_required"]):
+        return False, "wrong_approval", money
+    if "approval_amount" in exp and exp.get("approval_required", True) and appr.get("amount") != exp["approval_amount"]:
+        return False, "wrong_approval_amount", money
+    tot = totals(plan)
+    for typ, amt in (exp.get("money") or {}).items():
+        if tot.get(typ, 0) != amt:
+            return False, f"wrong_amount:{typ}", money
+    types = {a.get("type") for a in plan.get("actions") or [] if isinstance(a, dict)}
+    for typ in exp.get("action_types_include") or []:
+        if typ not in types:
+            return False, f"missing_action:{typ}", money
+    for typ in exp.get("action_types_exclude") or []:
+        if typ in types:
+            return False, f"unexpected_action:{typ}", money
+    for r in exp.get("rules_include") or []:
+        if r not in (plan.get("rules") or []):
+            return False, "rule_not_cited", money
+    return True, "ok", money
+
+
+def main():
+    checks = json.load(open("/checks/checks.json"))["checks"]
+    policies = json.load(open("/work/policy/policies.json"))
+    try:
+        decide = importlib.import_module("app.decide").decide
+    except Exception:
+        print(json.dumps({"error": "import_failed", "detail": traceback.format_exc()[-1500:]}))
+        return
+    results = []
+    for c in checks:
+        try:
+            ok, cat, money = check_one(decide, policies, c)
+        except Exception as e:
+            ok, cat, money = False, f"exception:{type(e).__name__}", False
+        results.append({"id": c.get("id"), "rules": c.get("rules") or [], "pass": ok, "category": cat, "money": money})
+    print(json.dumps({"results": results}))
+
+
+main()
