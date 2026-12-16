@@ -143,6 +143,13 @@ async def run_change(pipe, order: dict, world: dict) -> None:
                  tokens_in=0, tokens_out=0, cost_usd=0.0, started_ms=None, ended_ms=None,
                  outcome="pass" if verdict["pass"] else "fail",
                  notes=f"change regression: {verdict['passed']}/{verdict['checks']}")
+    if structural and decide_src:
+        verdict, rejected = await _guard_patch(repo, decide_src, verdict, pid=pid, pv=pv, run_id=run_id,
+                                               cur_version=cur_version, new_version=new_version, evidence=evidence)
+        if rejected:
+            structural = False
+            diff["summary"] = f"{diff.get('summary', '')} (code patch rejected: {rejected}; params-only release)".strip()
+            store.event("change.patch_rejected", run_id, order_id=order_id, reason=rejected)
     write_json(repo / "release" / f"{new_version}.json", {"version": new_version, "gate": verdict, "run_id": run_id,
                                                          "change_order": order_id, "structural": structural})
     sha = await commit_all(repo, f"Release {new_version}: policy v{pv} from change {order_id} ({issue['ref']}) "
@@ -165,6 +172,46 @@ async def run_change(pipe, order: dict, world: dict) -> None:
     # after the switch: push, comment, and examine the new policy (recorded; failures become issues)
     asyncio.create_task(_after(gh, repo, repo_name, issue, sha, mold, interface, policies, run_id, pid, order_id,
                                new_version, evidence))
+
+
+async def _guard_patch(repo, decide_src, verdict, *, pid, pv, run_id, cur_version, new_version, evidence):
+    """A changed decide.py goes live only if it does not crash, under the old checks or under the new policy
+    version, and passes at least as many regression checks as the live version. Otherwise the previous
+    decide.py is restored: the new policy params still apply wherever decide() already reads them."""
+    reasons = []
+    if verdict.get("error"):
+        reasons.append(f"gate error {verdict['error']}")
+    try:
+        old = json.loads((repo / "release" / f"{cur_version}.json").read_text()).get("gate") or {}
+    except (OSError, ValueError):
+        old = {}
+    if verdict.get("crashed", 0) > old.get("crashed", 0):
+        reasons.append(f"new crashes on regression checks: {(verdict.get('crashes') or ['?'])[0]}")
+    if old.get("passed") is not None and verdict.get("passed", 0) < old["passed"]:
+        reasons.append(f"regression {verdict.get('passed')}/{verdict.get('checks')} < {old['passed']}")
+    # smoke: every check's inputs under the NEW policy version; only crashes count (expectations are old)
+    try:
+        checks = json.loads((settings.checks_dir / pid / "checks.json").read_text())
+        for c in checks.get("checks") or []:
+            c["policy_version"] = pv
+            c.pop("param_overrides", None)
+        sdir = settings.var_dir / "smoke" / run_id[:8]
+        write_json(sdir / pid / "checks.json", checks)
+        sm = await run_gate(repo=repo, checks_dir=sdir, product_id=pid, version=f"{new_version}-smoke",
+                            run_id=run_id, evidence=evidence)
+        if sm.get("error"):
+            reasons.append(f"smoke error {sm['error']}")
+        elif sm.get("crashes"):
+            reasons.append(f"crashes under policy v{pv}: {sm['crashes'][0]}")
+    except Exception as e:  # the guard must never block a change; log and fall back to the regression verdict
+        log.warning("change smoke failed to run: %s", e)
+    if not reasons:
+        return verdict, None
+    log.warning("change: patched decide.py rejected (%s); restoring the previous decide.py", "; ".join(reasons))
+    (repo / "app" / "decide.py").write_text(decide_src)
+    verdict = await run_gate(repo=repo, checks_dir=settings.checks_dir, product_id=pid, version=new_version,
+                             run_id=run_id, evidence=evidence)
+    return verdict, "; ".join(reasons)[:300]
 
 
 async def _after(gh, repo, repo_name, issue, sha, mold, interface, policies, run_id, pid, order_id, version, evidence):

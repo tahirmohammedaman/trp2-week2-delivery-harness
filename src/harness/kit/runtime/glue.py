@@ -84,22 +84,34 @@ def _resolve(src, *, action: dict, facts: dict, plan: dict, subject: str):
     return src
 
 
-class _Blank(dict):
-    def __missing__(self, k):
-        return ""
+def _key(spec: dict, *, action: dict, facts: dict, subject: str, idx: int, atype: str, plan: dict | None = None) -> str:
+    """Idempotency key from the plan's recipe. Fields: bare names (facts, then the action), dotted refs
+    (facts.x.y, action.x, plan.x) and subject. Unknown fields become empty; the key never raises."""
+    tmpl = str((spec or {}).get("key") or f"{{subject}}:{atype}:{idx}")
+    roots = {"facts": facts or {}, "action": action or {}, "plan": plan or {}}
 
+    def field(m):
+        name = m.group(1).split("!")[0].split(":")[0].strip()
+        try:
+            if name in ("subject", "ticket_id") and not (facts or {}).get(name):
+                v = subject
+            elif "." in name and name.split(".", 1)[0] in roots:
+                head, rest = name.split(".", 1)
+                v = _dig(roots[head], rest)
+            else:
+                v = (action or {}).get(name, (facts or {}).get(name))
+        except Exception:
+            v = None
+        return "" if v is None or isinstance(v, (dict, list)) else str(v)
 
-def _key(spec: dict, *, action: dict, facts: dict, subject: str, idx: int, atype: str) -> str:
-    tmpl = (spec or {}).get("key") or f"{{subject}}:{atype}:{idx}"
-    vals = _Blank({k: v for k, v in facts.items() if not isinstance(v, (dict, list))})
-    vals.update({k: v for k, v in action.items() if not isinstance(v, (dict, list))})
-    vals.setdefault("subject", subject)
-    vals.setdefault("ticket_id", subject)
     try:
-        key = string.Formatter().vformat(tmpl, (), vals)
-    except (ValueError, IndexError, KeyError):
+        key = re.sub(r"\{([^{}]+)\}", field, tmpl)
+    except Exception:
         key = f"{subject}:{atype}:{idx}"
-    # two actions of one type would collide on a recipe without a distinguishing field
+    if not key.strip(":") or key.strip(":") == tmpl.strip(":") and "{" in tmpl:
+        key = f"{subject}:{atype}:{idx}"
+    if subject and subject not in key:
+        key = f"{subject}:{key}"  # a key must name the ticket, or two tickets could share one effect
     return re.sub(r":+$", "", key) or f"{subject}:{atype}:{idx}"
 
 
@@ -115,7 +127,7 @@ async def _execute(ctx, actions: list, *, facts: dict, plan: dict, subject: str,
             continue
         args = {k: _resolve(v, action=a, facts=facts, plan=plan, subject=subject) for k, v in (spec.get("args") or {}).items()}
         args = {k: v for k, v in args.items() if v is not None}
-        key = _key(spec, action=a, facts=facts, subject=subject, idx=idx, atype=a["type"])
+        key = _key(spec, action=a, facts=facts, subject=subject, idx=idx, atype=a["type"], plan=plan)
         n = seen.get(key, 0)
         seen[key] = n + 1
         if n:

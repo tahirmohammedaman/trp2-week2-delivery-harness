@@ -133,3 +133,16 @@ def test_rejected_runs_on_reject_only(glue):
     tools = [c[0] for c in ctx.calls]
     assert "payments_refund" not in tools
     assert tools[1:] == ["helpdesk_reply", "helpdesk_set_status"]
+
+
+def test_key_recipe_dotted_refs_never_raise():
+    from runtime.glue import _key
+    facts = {"ticket_id": "T-1", "order": {"id": "HT-1"}}
+    a = {"type": "refund", "amount": 100}
+    assert _key({"key": "{facts.ticket_id}:{action.type}:{facts.order.id}"}, action=a, facts=facts,
+                subject="T-1", idx=0, atype="refund") == "T-1:refund:HT-1"
+    assert _key({"key": "{ticket_id}:{type}"}, action=a, facts=facts, subject="T-1", idx=0, atype="refund") == "T-1:refund"
+    k = _key({"key": "{nope.x}:{missing}"}, action=a, facts=facts, subject="T-1", idx=2, atype="refund")
+    assert k.startswith("T-1")
+    assert _key({"key": "refund-{action.amount}"}, action=a, facts=facts, subject="T-1", idx=0,
+                atype="refund") == "T-1:refund-100"

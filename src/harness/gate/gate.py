@@ -48,6 +48,7 @@ async def run_gate(*, repo: Path, checks_dir: Path, product_id: str, version: st
         "money_checks_run_twice": sum(1 for r in results if r.get("money")),
         "failed_rules": {k: sorted(set(v)) for k, v in by_rule.items()},
         "crashes": sorted({r["crash"] for r in results if r.get("crash")})[:5],
+        "crashed": sum(1 for r in results if r.get("crash")),
         "error": data.get("error"),
         "example_checks": len(ex), "example_checks_passed": sum(1 for r in ex if r["pass"]),
         "min_rate": min_rate,
