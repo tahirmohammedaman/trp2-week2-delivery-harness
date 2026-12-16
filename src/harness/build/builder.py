@@ -64,6 +64,47 @@ def parse_files(text: str) -> dict[str, str]:
     return files
 
 
+def extract_file(text: str, path: str) -> str | None:
+    """The requested file from a model answer: the === FILE === format first, then the usual deviations
+    (missing END marker, a fenced code block, bare code). Must parse as Python."""
+    import ast
+    text = (text or "").replace("\r\n", "\n")
+    cands = []
+    files = parse_files(text)
+    if path in files:
+        cands.append(files[path])
+    m = re.search(r"=== FILE: " + re.escape(path) + r" ===\n(.*)", text, re.S)
+    if m:
+        cands.append(re.split(r"\n=== (?:END FILE|FILE:)", m.group(1))[0])
+    fences = re.findall(r"```(?:python|py)?\n(.*?)\n```", text, re.S)
+    if fences:
+        cands.append(max(fences, key=len))
+    cands.append(text)
+    for c in cands:
+        c = re.sub(r"^```[a-z]*\n", "", c.strip("\n"))
+        c = re.sub(r"\n```\s*$", "", c)
+        try:
+            ast.parse(c)
+        except SyntaxError:
+            continue
+        if path.endswith("decide.py") and "def decide" not in c:
+            continue
+        if path.endswith("gather.py") and "def gather" not in c:
+            continue
+        return c.rstrip() + "\n"
+    return None
+
+
+def _save_raw(path: str, text: str) -> None:
+    try:
+        from ..config import settings
+        d = settings.var_dir / "builder-raw"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{int(time.time())}-{path.replace('/', '_')}.txt").write_text(text or "")
+    except OSError:
+        pass
+
+
 # syntax check without writing bytecode (the repo is mounted read-only), then the agent's own tests
 SANDBOX_TEST = ("python -c \"import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]\" app/*.py tests/*.py"
                 " && python -m unittest discover -s tests -v 2>&1 | tail -60")
@@ -94,8 +135,12 @@ async def _gen_file(path: str, base_user: str, current: dict, feedback: str, *, 
     sc = await call_stage("implement_core" if path == "app/decide.py" else "implement", SYSTEM, user, run_id=run_id, product_id=product_id, order_id=order_id,
                           max_tokens=60000, temperature=0.1, json_mode=False, note=f"builder round {rnd} {path}",
                           deadline=deadline)
-    files = parse_files(sc.result.text)
-    return path, files.get(path), sc.ledger_id
+    body = extract_file(sc.result.text, path)
+    if body is None:
+        log.warning("builder: could not parse %s from %s/%s (%d chars)", path, sc.result.provider, sc.result.model,
+                    len(sc.result.text or ""))
+        _save_raw(path, sc.result.text)
+    return path, body, sc.ledger_id
 
 
 def _targets(feedback: str, rnd: int, current: dict) -> list[str]:

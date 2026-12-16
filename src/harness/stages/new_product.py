@@ -92,7 +92,9 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
     built = None
     deadline = time.time() + BUILD_BUDGET_S
     best = (-1, None, None)  # (passed, snapshot dir, verdict)
-    for rnd in range(1, MAX_GATE_ROUNDS + 1):
+    rnd = 0
+    while True:
+        rnd += 1
         built = await build(repo=repo, mold=mold, interface=interface, runtime_doc=runtime_doc, tools=tools,
                             samples=samples, run_id=run_id, product_id=pid, order_id=order_id,
                             gate_feedback=feedback, evidence=evidence, deadline=deadline,
@@ -105,12 +107,18 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
                      model="-", tokens_in=0, tokens_out=0, cost_usd=0.0, started_ms=None, ended_ms=None,
                      outcome="pass" if verdict["pass"] else "fail",
                      notes=f"round {rnd}: {verdict['passed']}/{verdict['checks']} {json.dumps(verdict['failed_rules'])[:300]}")
-        if verdict["passed"] > best[0]:
+        if _complete(repo) and verdict["passed"] > best[0]:
             best = (verdict["passed"], _snapshot(repo, run_dir(run_id) / f"best-{rnd}"), verdict)
-        if verdict["pass"]:
+        if verdict["pass"] and _complete(repo):
             break
         if time.time() > deadline - 240:
-            log.warning("build budget spent after gate round %d; releasing the best candidate", rnd)
+            if _complete(repo):
+                log.warning("build budget spent after gate round %d; releasing the best candidate", rnd)
+                break
+            if time.time() > deadline + EXTRA_FOR_MISSING_S:
+                raise RuntimeError("no complete build (app/decide.py or app/gather.py missing) after the extra time")
+            log.warning("build budget spent but required files are missing; building on")
+        elif rnd >= MAX_GATE_ROUNDS and _complete(repo):
             break
         feedback = feedback_for_builder(verdict)
     if not verdict["pass"] and best[1] is not None and best[2] is not verdict:
@@ -143,6 +151,13 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
                  tokens_in=0, tokens_out=0, cost_usd=0.0, started_ms=None, ended_ms=None, outcome="live", commit_sha=sha,
                  notes=f"1.0.0 live; mark_build_complete seq {res.get('seq') if isinstance(res, dict) else res}")
     set_state("live", "released", note, release="1.0.0")
+
+
+EXTRA_FOR_MISSING_S = float(os.environ.get("HARNESS_BUILD_EXTRA_S", "900"))
+
+
+def _complete(repo) -> bool:
+    return all((repo / f).exists() for f in ("app/decide.py", "app/gather.py"))
 
 
 def _snapshot(repo, dst):
