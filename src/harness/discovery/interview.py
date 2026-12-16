@@ -121,7 +121,7 @@ async def _rule_gaps(w, run_id, order_id, people, log_rows, policy_text) -> list
     rows: list[dict] = []
     start = len(log_rows) + 1
     asked: dict[str, set] = {g: set() for g in gaps}
-    for rnd in range(min(len(ids), 4)):
+    for rnd in range(0):  # asking by rule number earned nothing in run 2: people answer by topic words
         todo = [g for g in gaps if g not in said]
         if not todo:
             break

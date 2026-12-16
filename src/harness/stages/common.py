@@ -161,6 +161,37 @@ async def probe_samples(w, tools: list[dict], corpus: str, limit_per_tool: int =
     return samples
 
 
+def observed_samples(product_id: str, limit_per_tool: int = 2) -> dict:
+    """Read answers the real world gave to earlier products of the SAME client (their apps log every
+    world call, secrets redacted). Used when the practice copy has no records to probe: it shows the
+    builder the true shape of a ticket or an order. Empty for a client never served before."""
+    import sqlite3
+    from ..kit.runtime.context import _unwrap
+    slug = product_id.rsplit("-", 1)[0]
+    out: dict[str, list] = {}
+    for db_path in sorted(settings.products_dir.glob(f"{slug}-*/state/*.sqlite"), reverse=True):
+        if db_path.parent.parent.name == product_id:
+            continue
+        try:
+            db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            rows = db.execute("SELECT data FROM log WHERE kind='world.call' ORDER BY id LIMIT 400").fetchall()
+            db.close()
+        except sqlite3.Error:
+            continue
+        for (data,) in rows:
+            try:
+                x = json.loads(data)
+            except ValueError:
+                continue
+            tool, args = x.get("tool"), x.get("args") or {}
+            if not tool or "idempotency_key" in args or _is_error(x.get("result")):
+                continue
+            got = out.setdefault(tool, [])
+            if len(got) < limit_per_tool:
+                got.append({"args": args, "response": redact(_unwrap(x.get("result"))), "observed": True})
+    return {k: v for k, v in out.items() if v}
+
+
 async def read_policies(w, tools: list[dict]) -> str:
     names = {t.get("name") for t in tools}
     if "policy_list" not in names:

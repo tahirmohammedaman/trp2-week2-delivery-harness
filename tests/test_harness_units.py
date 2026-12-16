@@ -92,6 +92,6 @@ def test_rule_gap_round_asks_unstated_rules(monkeypatch):
     people = [{"id": "rosa"}, {"id": "tomas"}]
     got = asyncio.run(iv._rule_gaps(W(), "run", "o", people, rows, ""))
     asked = [(r["persona_id"], r["rule"]) for r in got]
-    assert ("tomas", "R4") in asked
-    assert any("R4 Final sale" in r["answer"] for r in got)
-    assert sum(1 for r in got if r["rule"] == "R4") <= 2  # stops once stated
+    assert all(r["rule"] is None for r in got)  # rule-number round off: closing questions only
+    assert len(got) == 2
+    assert {r["persona_id"] for r in got} == {"rosa", "tomas"}

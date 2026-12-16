@@ -39,7 +39,9 @@ Requirements:
   days, approval threshold, statuses, reply wording rules (name the rule ids; sign as the mold says).
 - gather.py reads the world with ctx.read using the exact tool names and argument names in TOOLS. World responses may
   wrap fields differently from what you expect: use the SAMPLE_RESPONSES when present (each "response" is EXACTLY what ctx.read
-  returns; entries marked "error": true show the shape of an unknown id), read fields defensively
+  returns; entries marked "error": true show the shape of an unknown id; entries marked "observed": true are REAL
+  answers from this client's live system - match their nesting and field names exactly, e.g. a record nested under
+  "ticket" or "order", lines keyed by line id), read fields defensively
   (try the documented name, then obvious alternatives), and put exactly the facts_schema fields in facts.
 - decide.py returns the COMPLETE ordered list of world effects in plan["actions"] (money, reply text, internal note,
   status) with every field the action_tools args reference; hand-offs to a person set the hand-off status and a note
