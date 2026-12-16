@@ -1,0 +1,135 @@
+"""The runtime's generic plan executor: exactly-once actions, re-delivery, approval first, reject path."""
+
+import asyncio
+import importlib
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+KIT = Path(__file__).resolve().parents[1] / "src" / "harness" / "kit" / "runtime"
+
+GATHER = '''
+async def gather(ctx, delivery):
+    await ctx.read("helpdesk_get_ticket", {"ticket_id": delivery["payload"]["ticket_id"]})
+    return {"ticket_id": delivery["payload"]["ticket_id"], "ticket_created_at": "2026-12-14T10:00:00Z",
+            "order_id": "HT-1", "paid": PAID}
+'''
+DECIDE = '''
+def decide(facts, reading, policy):
+    amt = facts["paid"] - 800
+    acts = [{"type": "refund", "order_id": facts["order_id"], "line_id": "L1", "amount": amt},
+            {"type": "reply", "text": "Refunded."}, {"type": "note", "text": "n1"}, {"type": "note", "text": "n2"},
+            {"type": "status", "status": "solved"}]
+    return {"outcome": "refund", "actions": acts,
+            "approval": {"required": amt > policy["params"]["limit"], "amount": amt, "reason": "over limit"},
+            "on_reject": [{"type": "reply", "text": "Sorry."}, {"type": "status", "status": "with_person"}]}
+'''
+IFACE = {"reading_schema": {"type": "object"}, "action_tools": {
+    "payments_refund": {"tool": "payments_refund", "args": {"order_id": "action.order_id", "line_id": "action.line_id",
+                                                            "amount": "action.amount"},
+                        "key": "ticket:{ticket_id}:refund:{line_id}"},
+    "helpdesk_reply": {"tool": "helpdesk_reply", "args": {"ticket_id": "facts.ticket_id", "text": "action.text"},
+                       "key": "ticket:{ticket_id}:reply"},
+    "note": {"tool": "helpdesk_note", "args": {"ticket_id": "facts.ticket_id", "text": "action.text"},
+             "key": "ticket:{ticket_id}:note"},
+    "status": {"tool": "helpdesk_set_status", "args": {"ticket_id": "subject", "status": "action.status"},
+               "key": "ticket:{ticket_id}:status"}}}
+
+
+class _Log:
+    def log(self, *a, **k):
+        pass
+
+
+class FakeCtx:
+    """Mirrors the runtime Ctx surface the glue uses; act/request_approval are at-most-once per key."""
+
+    def __init__(self):
+        self.calls, self.keys, self.dec, self.holds = [], {}, {}, {}
+        self._texts, self.store, self.version = {}, _Log(), "t"
+
+    async def read(self, tool, args):
+        self._texts[args["ticket_id"]] = "please refund"
+        return {"text": "please refund"}
+
+    def decision(self, k):
+        return self.dec.get(k)
+
+    def save_decision(self, k, d, pv):
+        self.dec.setdefault(k, d)
+        return self.dec[k]
+
+    async def read_text(self, subject, text, **kw):
+        assert text == "please refund"
+        return {"intent": "refund", "confidence": 0.9}
+
+    def policy_at(self, when):
+        return {"version": "1", "params": {"limit": 25000}}
+
+    async def act(self, tool, args, key):
+        if key not in self.keys:
+            self.calls.append((tool, args, key))
+            self.keys[key] = {"ok": True}
+        return self.keys[key]
+
+    async def request_approval(self, *, subject, amount, reason, key, plan, channel=None):
+        if key not in self.keys:
+            self.calls.append(("approval", amount, key))
+            self.keys[key] = "A1"
+            self.holds["A1"] = {"approval_id": "A1", "plan": plan}
+        return "A1"
+
+
+@pytest.fixture
+def glue(tmp_path, monkeypatch):
+    def make(paid: int):
+        root = tmp_path / f"rel{paid}"
+        (root / "app").mkdir(parents=True)
+        (root / "mold").mkdir()
+        shutil.copytree(KIT, root / "runtime")
+        (root / "app" / "__init__.py").write_text("")
+        (root / "app" / "gather.py").write_text(GATHER.replace("PAID", str(paid)))
+        (root / "app" / "decide.py").write_text(DECIDE)
+        (root / "mold" / "interface.json").write_text(json.dumps(IFACE))
+        for m in [m for m in sys.modules if m == "app" or m.startswith(("app.", "runtime"))]:
+            del sys.modules[m]
+        monkeypatch.syspath_prepend(str(root))
+        return importlib.import_module("runtime.glue")
+    return make
+
+
+DELIVERY = {"request_id": "R1", "payload": {"ticket_id": "T-1"}, "virtual_now": "2026-12-15T00:00:00Z"}
+
+
+def test_actions_once_and_redelivery_reuses_decision(glue):
+    g, ctx = glue(18000), FakeCtx()
+    asyncio.run(g.handle_delivery(ctx, DELIVERY))
+    asyncio.run(g.handle_delivery(ctx, dict(DELIVERY, request_id="R99")))  # re-delivery under a new id
+    tools = [c[0] for c in ctx.calls]
+    assert tools == ["payments_refund", "helpdesk_reply", "helpdesk_note", "helpdesk_note", "helpdesk_set_status"]
+    assert ctx.calls[0][1]["amount"] == 17200
+    assert ctx.calls[0][2] == "ticket:T-1:refund:L1"
+    assert ctx.calls[3][2] == "ticket:T-1:note:1"  # second note of the same recipe gets its own key
+
+
+def test_approval_first_then_actions_once(glue):
+    g, ctx = glue(30000), FakeCtx()
+    out = asyncio.run(g.handle_delivery(ctx, DELIVERY))
+    assert "approval requested" in out["summary"]
+    assert [c[0] for c in ctx.calls] == ["approval"]  # no money before the decision
+    hold = ctx.holds["A1"]
+    asyncio.run(g.on_approval(ctx, hold, "approved", {}))
+    asyncio.run(g.on_approval(ctx, hold, "approved", {}))  # duplicate decision changes nothing
+    assert [c[0] for c in ctx.calls].count("payments_refund") == 1
+
+
+def test_rejected_runs_on_reject_only(glue):
+    g, ctx = glue(30000), FakeCtx()
+    asyncio.run(g.handle_delivery(ctx, DELIVERY))
+    asyncio.run(g.on_approval(ctx, ctx.holds["A1"], "rejected", {}))
+    tools = [c[0] for c in ctx.calls]
+    assert "payments_refund" not in tools
+    assert tools[1:] == ["helpdesk_reply", "helpdesk_set_status"]

@@ -1,0 +1,54 @@
+"""Small pure pieces of the harness: change patches, examiner audit, gate runner, discovery dedupe."""
+
+import importlib.util
+from pathlib import Path
+
+from harness.build.builder import apply_patch
+from harness.discovery.interview import _fresh
+from harness.gate.examiner import _disagreement
+
+_spec = importlib.util.spec_from_file_location(
+    "runner", Path(__file__).resolve().parents[1] / "src" / "harness" / "gate" / "runner_in_container.py")
+runner = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(runner)
+
+SRC = 'def decide(f, r, p):\n    fee = 800\n    credit = f["paid"] - fee\n    return credit\n'
+
+
+def test_patch_applies_and_keeps_syntax():
+    patch = ('<<<<<<< SEARCH\n    credit = f["paid"] - fee\n=======\n    credit = f["paid"] - fee\n'
+             '    credit += credit * p["params"].get("bonus_pct", 0) // 100\n>>>>>>> REPLACE')
+    out = apply_patch(SRC, patch)
+    assert out and "bonus_pct" in out
+
+
+def test_patch_rejects_unknown_search_and_bad_syntax():
+    assert apply_patch(SRC, "<<<<<<< SEARCH\nnot in file\n=======\nx\n>>>>>>> REPLACE") is None
+    assert apply_patch(SRC, '<<<<<<< SEARCH\n    fee = 800\n=======\n    fee = (\n>>>>>>> REPLACE') is None
+    assert apply_patch(SRC, "no blocks at all") is None
+
+
+def test_audit_agrees_across_naming_and_nesting():
+    exp = {"outcome": "refund", "approval_required": False, "money": {"refund": 3000}}
+    assert _disagreement(exp, {"result": {"outcome": "refund", "approval_required": False,
+                                          "money": {"payments_refund": 3000}}}) == {}
+
+
+def test_audit_flags_money_and_outcome_differences():
+    exp = {"outcome": "credit", "money": {"credit": 14200}}
+    d = _disagreement(exp, {"outcome": "refund", "money": {"refund": 14200}})
+    assert "outcome" in d and "money.credit" in d
+    assert _disagreement(exp, None) == {"missing": "auditor gave no result"}
+
+
+def test_runner_normalises_action_types():
+    assert runner.norm("payments_refund") == runner.norm("Refund") == "refund"
+    assert runner.norm("helpdesk_set_status") == "set_status"
+
+
+def test_followups_skip_repeats_and_stock_answer_people():
+    rows = [{"persona_id": "sam", "question": "For a $150 ticket show the calculation", "answer": "Refund it."}] * 4
+    qs = [{"persona_id": "sam", "question": "Something new"},
+          {"persona_id": "ivy", "question": "For a $150 ticket, show the calculation steps"},
+          {"persona_id": "ivy", "question": "Which statuses exist?"}]
+    assert _fresh(qs, rows) == [{"persona_id": "ivy", "question": "Which statuses exist?"}]
