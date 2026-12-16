@@ -146,3 +146,10 @@ def test_key_recipe_dotted_refs_never_raise():
     assert k.startswith("T-1")
     assert _key({"key": "refund-{action.amount}"}, action=a, facts=facts, subject="T-1", idx=0,
                 atype="refund") == "T-1:refund-100"
+
+
+def test_opened_at_nested_ticket():
+    from runtime.glue import _opened_at
+    assert _opened_at({"ticket": {"created_at": "2026-12-14T08:40:00-05:00"}}) == "2026-12-14T08:40:00-05:00"
+    assert _opened_at({"opened_at": "2026-12-14T08:00:00Z", "ticket": {"created_at": "x"}}) == "2026-12-14T08:00:00Z"
+    assert _opened_at({"ticket": {"opened_at": None}}) is None

@@ -84,6 +84,23 @@ def _resolve(src, *, action: dict, facts: dict, plan: dict, subject: str):
     return src
 
 
+def _opened_at(facts: dict):
+    """When the ticket was opened: a time key at the top of facts, else inside a nested record
+    (facts["ticket"]["created_at"]). The policy in force is chosen by this time, not the delivery's."""
+    if not isinstance(facts, dict):
+        return None
+    for k in TIME_KEYS:
+        if isinstance(facts.get(k), str) and facts[k]:
+            return facts[k]
+    for name in ("ticket", "request", "case", "message"):
+        sub = facts.get(name)
+        if isinstance(sub, dict):
+            for k in TIME_KEYS:
+                if isinstance(sub.get(k), str) and sub[k]:
+                    return sub[k]
+    return None
+
+
 def _key(spec: dict, *, action: dict, facts: dict, subject: str, idx: int, atype: str, plan: dict | None = None) -> str:
     """Idempotency key from the plan's recipe. Fields: bare names (facts, then the action), dotted refs
     (facts.x.y, action.x, plan.x) and subject. Unknown fields become empty; the key never raises."""
@@ -149,7 +166,7 @@ async def handle_delivery(ctx, delivery: dict) -> dict:
         text = ctx._texts.get(subject, "")
         reading = await ctx.read_text(subject, text, schema=READING_SCHEMA,
                                       instructions="Classify the customer's message for the fields of the schema.")
-        when = next((facts.get(k) for k in TIME_KEYS if facts.get(k)), None) or delivery.get("virtual_now")
+        when = _opened_at(facts) or delivery.get("virtual_now")
         policy = ctx.policy_at(when)
         plan = _decide(facts, reading, policy)
         if not isinstance(plan, dict):
