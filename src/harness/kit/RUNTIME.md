@@ -13,10 +13,12 @@ version starts (an approval request) is finished by the next.
   `{"version": "1", "effective_from": iso|None, "params": {...}}`. Returns `plan` as in `plan_schema`.
   Every amount is an integer in minor units; round half up with `round_half_up(n, d)`
   (`from runtime.context import round_half_up`; you may also copy the 3-line function).
-- `app/handlers.py`:
-  - `async def handle_delivery(ctx, delivery) -> dict` returning `{"status": "handled"|"deferred"|"rejected", "summary": str}`
-  - `async def on_approval(ctx, hold, decision, event) -> None`
-  - optional `async def handle_event(ctx, event) -> None` for other webhook types (e.g. refund.settled)
+- No handlers file: the runtime (`runtime/glue.py`) handles each delivery: saved decision first
+  (a re-delivery reuses it), else `gather` -> `ctx.read_text` on the ticket's text -> `decide` with
+  `ctx.policy_at(<ticket opened time>)` -> save -> execute `plan["actions"]` in order, each through
+  the interface's `action_tools` with its key recipe. If `plan["approval"]["required"]`, it posts
+  the approval request first and runs `actions` only after approval.decided approves
+  (`plan["on_reject"]` when rejected).
 - `tests/test_decide.py`: `unittest` tests of `decide` (standard library only; run with
   `python -m unittest discover -s tests` from the repo root, no network).
 

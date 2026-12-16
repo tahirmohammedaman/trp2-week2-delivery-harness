@@ -18,6 +18,15 @@ def totals(plan):
     return t
 
 
+def norm(t) -> str:
+    """Action type names compare without service prefix or case: payments_refund == refund."""
+    t = str(t or "").strip().lower()
+    for pre in ("payments_", "payment_", "helpdesk_", "teamchat_", "chat_", "policy_"):
+        if t.startswith(pre):
+            return t[len(pre):]
+    return t
+
+
 def check_one(decide, policies, c):
     pv = str(c.get("policy_version") or "1")
     policy = next((p for p in policies if str(p.get("version")) == pv), policies[0])
@@ -44,16 +53,18 @@ def check_one(decide, policies, c):
         return False, "wrong_approval", money
     if "approval_amount" in exp and exp.get("approval_required", True) and appr.get("amount") != exp["approval_amount"]:
         return False, "wrong_approval_amount", money
-    tot = totals(plan)
+    tot = {}
+    for k, v in totals(plan).items():
+        tot[norm(k)] = tot.get(norm(k), 0) + v
     for typ, amt in (exp.get("money") or {}).items():
-        if tot.get(typ, 0) != amt:
-            return False, f"wrong_amount:{typ}", money
-    types = {a.get("type") for a in plan.get("actions") or [] if isinstance(a, dict)}
+        if tot.get(norm(typ), 0) != amt:
+            return False, f"wrong_amount:{norm(typ)}", money
+    types = {norm(a.get("type")) for a in plan.get("actions") or [] if isinstance(a, dict)}
     for typ in exp.get("action_types_include") or []:
-        if typ not in types:
+        if norm(typ) not in types:
             return False, f"missing_action:{typ}", money
     for typ in exp.get("action_types_exclude") or []:
-        if typ in types:
+        if norm(typ) in types:
             return False, f"unexpected_action:{typ}", money
     for r in exp.get("rules_include") or []:
         if r not in (plan.get("rules") or []):

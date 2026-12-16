@@ -31,9 +31,9 @@ DEFAULT_MODELS = {
     "gemini-pro": _models("HARNESS_GEMINI_PRO_MODELS", "gemini-3.8-flash,gemini-3.5-flash,gemini-flash-latest,gemini-flash-lite-latest"),
     "gemini-lite": _models("HARNESS_GEMINI_LITE_MODELS", "gemini-flash-lite-latest,gemini-3.1-flash-lite"),
     "groq": _models("HARNESS_GROQ_MODELS", "openai/gpt-oss-120b,qwen/qwen3.8-27b"),
-    "mistral": _models("HARNESS_MISTRAL_MODELS", "mistral-medium-latest,devstral-medium-latest,mistral-large-latest"),
+    "mistral": _models("HARNESS_MISTRAL_MODELS", "devstral-medium-latest,mistral-medium-latest,codestral-latest,mistral-small-latest"),
     "cerebras": _models("HARNESS_CEREBRAS_MODELS", "gpt-oss-120b,qwen-3-235b-a22b-instruct-2507"),
-    "openrouter": _models("HARNESS_OPENROUTER_MODELS", "qwen/qwen3-coder:free,deepseek/deepseek-chat-v3.1:free,openai/gpt-oss-120b:free"),
+    "openrouter": _models("HARNESS_OPENROUTER_MODELS", "openrouter/free,z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free"),
 }
 ENV_PREFIX = {"gemini": "GEMINI_API_KEY", "gemini-pro": "GEMINI_API_KEY", "gemini-lite": "GEMINI_API_KEY",
               "groq": "GROQ_API_KEY", "mistral": "MISTRAL_API_KEY", "cerebras": "CEREBRAS_API_KEY",
@@ -218,6 +218,10 @@ def _check(resp: httpx.Response) -> None:
         raise _Quota(resp.text[:200], float(m.group(1)) + 1 if m else 60.0)
     if resp.status_code == 503 or "high demand" in t or "overloaded" in t:
         raise _Busy(resp.text[:160])
+    if resp.status_code == 402 or "need a subscription" in t:
+        raise _Quota(resp.text[:160], 120.0)  # account/plan not active yet: retry later, the owner may activate it
+    if "not available in your subscription tier" in t or "unavailable for free" in t:
+        raise _NoModel(resp.text[:160])
     if resp.status_code in (401, 403) or "invalid api key" in t or "api_key_invalid" in t:
         raise _BadKey(resp.text[:120])
     if resp.status_code == 404:

@@ -160,18 +160,33 @@ async def _audit(checks: list[dict], base: dict, rules: list, examples: list, po
     return verified, disputed, models
 
 
+def _norm(t) -> str:
+    t = str(t or "").strip().lower()
+    for pre in ("payments_", "payment_", "helpdesk_", "teamchat_", "chat_", "policy_"):
+        if t.startswith(pre):
+            return t[len(pre):]
+    return t
+
+
 def _disagreement(expect: dict, got: dict | None) -> dict:
     if not got:
         return {"missing": "auditor gave no result"}
+    for k in ("result", "plan", "expected", "expect"):
+        if isinstance(got.get(k), dict):
+            got = {**got, **got[k]}
     diff = {}
     for k in ("outcome", "status", "approval_required"):
         if k in expect and expect[k] != got.get(k):
             diff[k] = [expect[k], got.get(k)]
     if expect.get("approval_required") and "approval_amount" in expect and expect["approval_amount"] != got.get("approval_amount"):
         diff["approval_amount"] = [expect["approval_amount"], got.get("approval_amount")]
-    em, gm = expect.get("money") or {}, got.get("money") or {}
+    em, gm = {}, {}
+    for t, v in (expect.get("money") or {}).items():
+        em[_norm(t)] = v
+    for t, v in (got.get("money") or {}).items() if isinstance(got.get("money"), dict) else []:
+        gm[_norm(t)] = v
     for t, v in em.items():
-        if v != gm.get(t):
+        if v != gm.get(t, 0 if not v else None):
             diff[f"money.{t}"] = [v, gm.get(t)]
     return diff
 

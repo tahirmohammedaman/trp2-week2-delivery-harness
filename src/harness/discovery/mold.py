@@ -42,10 +42,11 @@ Only use facts from the interview, the request and the policy text; when none ex
 default: true with a reason. Never invent a person's answer. Reply with JSON only."""
 
 PLAN_SYSTEM = """You design the build plan for an app generated from a mold. The app is a Python package `app` running on a
-provided runtime (see RUNTIME). You fix the interface between three parts that are written separately:
+provided runtime (see RUNTIME). You fix the interface between the parts below:
   gather.py  : async def gather(ctx, delivery) -> facts         (world reads only; no writes)
   decide.py  : def decide(facts, reading, policy) -> plan       (PURE: no I/O, no clock, no randomness)
-  handlers.py: async def handle_delivery(ctx, delivery) -> {"status","summary"}; async def on_approval(ctx, hold, decision, event)
+  runtime    : provided; runs gather -> reads the customer text -> decide -> executes plan["actions"] via action_tools,
+               behind an approval when plan["approval"]["required"]
 Output ONE JSON object:
 - "facts_schema": JSON Schema of `facts` (everything decide needs: ids, dates as ISO strings, amounts in minor units,
    flags, counts, the delivery's virtual_now, the ticket's opened_at). Flat and explicit; every field documented.
@@ -53,10 +54,14 @@ Output ONE JSON object:
    embedded_instruction boolean). Amounts never come from reading.
 - "reading_instructions": short guidance for the reader model.
 - "plan_schema": JSON Schema of `plan`: {"outcome": enum, "actions": [ {"type": enum, ...} ], "approval": {"required": bool,
-   "amount": int, "reason": str}, "status": enum (exact help desk values), "rules": [rule ids], "reply": str, "note": str}.
+   "amount": int, "reason": str}, "on_reject": [actions run if an approver rejects], "status": enum (exact help desk
+   values), "rules": [rule ids], "reply": str, "note": str}. `actions` is the COMPLETE ordered list of world effects
+   (money, reply, internal note, status): the runtime executes exactly these; when approval.required is true it asks for
+   approval first and runs `actions` only after approval.decided approves, `on_reject` otherwise.
    Each action type maps to exactly one world tool; list the mapping in "action_tools".
-- "action_tools": {"action type": {"tool": "world tool name", "args": {"arg": "where its value comes from"},
-   "key": "idempotency key recipe from stable ids, e.g. ticket:{ticket_id}:refund:{line_id}"}}.
+- "action_tools": {"action type": {"tool": "world tool name", "args": {"tool arg": "action.<field>" | "facts.<field>" |
+   "plan.<field>" | literal}, "key": "idempotency key recipe from stable ids, e.g. ticket:{ticket_id}:refund:{line_id}"}}.
+   Every required tool arg must be covered. Do NOT include the approval request tool: the runtime posts approvals itself.
 - "param_names": every policy param name decide() reads.
 - "issues": [{"title": "...", "body": "what to build, acceptance in terms of mold rules"}] (3-6 issues).
 Reply with JSON only."""

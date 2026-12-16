@@ -45,7 +45,8 @@ STATE_DB = os.environ.get("STATE_DB", str(ROOT / "state.sqlite"))
 
 mold = json.loads((ROOT / "mold" / "mold.json").read_text())
 policies = json.loads((ROOT / "policy" / "policies.json").read_text())
-handlers = importlib.import_module("app.handlers")
+# app/handlers.py is optional: without it the generic plan executor (runtime/glue.py) runs gather/decide
+handlers = importlib.import_module("app.handlers" if (ROOT / "app" / "handlers.py").exists() else "runtime.glue")
 
 store = Store(STATE_DB)
 world = McpHttpClient(WORLD_URL, WORLD_TOKEN, timeout_s=30, name=f"{PRODUCT_ID}-{VERSION}") if WORLD_URL else None
