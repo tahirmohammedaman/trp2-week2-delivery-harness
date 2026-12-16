@@ -86,7 +86,14 @@ def main():
             ok, cat, money = check_one(decide, policies, c)
         except Exception as e:
             ok, cat, money = False, f"exception:{type(e).__name__}", False
-        results.append({"id": c.get("id"), "rules": c.get("rules") or [], "pass": ok, "category": cat, "money": money})
+            # where the app's own code crashed (file:line and message): about the code, not the check's data
+            tb = [f for f in traceback.extract_tb(e.__traceback__) if "/app/" in f.filename]
+            where = f"{tb[-1].filename.split('/work/')[-1]}:{tb[-1].lineno} `{(tb[-1].line or '')[:120]}`" if tb else ""
+            crash = f"{type(e).__name__}: {str(e)[:160]} at {where}"
+        else:
+            crash = None
+        results.append({"id": c.get("id"), "rules": c.get("rules") or [], "pass": ok, "category": cat, "money": money,
+                        **({"crash": crash} if crash else {})})
     print(json.dumps({"results": results}))
 
 

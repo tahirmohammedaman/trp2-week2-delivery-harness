@@ -47,6 +47,7 @@ async def run_gate(*, repo: Path, checks_dir: Path, product_id: str, version: st
         "checks": n, "passed": passed, "rate": (passed / n) if n else 0.0,
         "money_checks_run_twice": sum(1 for r in results if r.get("money")),
         "failed_rules": {k: sorted(set(v)) for k, v in by_rule.items()},
+        "crashes": sorted({r["crash"] for r in results if r.get("crash")})[:5],
         "error": data.get("error"),
         "example_checks": len(ex), "example_checks_passed": sum(1 for r in ex if r["pass"]),
         "min_rate": min_rate,
@@ -67,5 +68,8 @@ def feedback_for_builder(verdict: dict) -> str:
     lines = [f"Gate: {verdict['passed']} of {verdict['checks']} holdout checks pass. Failing rules and how they fail:"]
     for rule, cats in sorted(verdict["failed_rules"].items()):
         lines.append(f"- {rule}: {', '.join(cats)}")
+    if verdict.get("crashes"):
+        lines.append("Your decide() raised (fix these first):")
+        lines += [f"- {c}" for c in verdict["crashes"]]
     lines.append("Re-read those rules, params and decisions in the mold and fix decide()/gather(); do not special-case inputs.")
     return "\n".join(lines)

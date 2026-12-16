@@ -10,7 +10,8 @@ version starts (an approval request) is finished by the next.
   `ctx.read`. Returns `facts` exactly as the interface's `facts_schema` says.
 - `app/decide.py`: `def decide(facts: dict, reading: dict, policy: dict) -> dict`. PURE: no I/O,
   no clock, no randomness, no imports beyond the standard library. `policy` is
-  `{"version": "1", "effective_from": iso|None, "params": {...}}`. Returns `plan` as in `plan_schema`.
+  `{"version": "1", "effective_from": iso|None, "params": {"return_window_days": 30, ...}}`: each
+  param is its PLAIN value (number, string, bool or null), not the mold's `{"value", "unit", ...}` record. Returns `plan` as in `plan_schema`.
   Every amount is an integer in minor units; round half up with `round_half_up(n, d)`
   (`from runtime.context import round_half_up`; you may also copy the 3-line function).
 - No handlers file: the runtime (`runtime/glue.py`) handles each delivery: saved decision first

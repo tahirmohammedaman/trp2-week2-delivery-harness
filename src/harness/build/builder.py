@@ -33,7 +33,8 @@ gather -> reads the customer's text -> decide -> executes plan["actions"] exactl
 asking for approval first when plan["approval"]["required"] (then `actions` run only once approved, `on_reject` if not).
 Requirements:
 - decide.py is PURE and deterministic, standard library only. Every number comes from policy["params"] (names from the
-  interface's param_names); never hard-code a number that is a param. Integer minor units; round half up.
+  interface's param_names); never hard-code a number that is a param. policy["params"][name] is the PLAIN value
+  (e.g. policy["params"]["return_window_days"] == 30), NOT the mold's {"value": ..., "unit": ...} record. Integer minor units; round half up.
 - Apply the mold's decisions exactly: order of checks (hand-offs before any money), order of deductions, caps, boundary
   days, approval threshold, statuses, reply wording rules (name the rule ids; sign as the mold says).
 - gather.py reads the world with ctx.read using the exact tool names and argument names in TOOLS. World responses may
