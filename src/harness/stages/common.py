@@ -68,7 +68,9 @@ async def probe_samples(w, tools: list[dict], corpus: str, limit_per_tool: int =
                 break
             try:
                 res = await w.factory.call(t["name"], args, timeout_s=15)
-                got.append({"args": args, "response": redact(res)})
+                # the shape app code sees through ctx.read: transport envelopes removed
+                from ..kit.runtime.context import _unwrap
+                got.append({"args": args, "response": redact(_unwrap(res))})
             except Exception:
                 continue
         if got:

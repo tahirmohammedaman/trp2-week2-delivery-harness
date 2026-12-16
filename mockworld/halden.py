@@ -325,6 +325,10 @@ def make_app(world: World) -> Starlette:
             p = body["params"]
             try:
                 res = await world.call(p["name"], p.get("arguments") or {})
+                if p["name"].split("_")[0] in ("helpdesk", "payments", "teamchat", "policy"):
+                    # the real Sim Hours world wraps service tool answers in two envelopes
+                    res = {"ok": True, "data": {"status": "ok", "replayed": False, "response": res, "tool": p["name"]},
+                           "error": None, "grade": None}
                 out = {"content": [{"type": "text", "text": json.dumps(res)}], "structuredContent": res}
             except ToolErr as e:
                 err = {"error": {"code": e.code, "message": str(e)}}

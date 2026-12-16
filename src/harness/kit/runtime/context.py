@@ -235,10 +235,21 @@ def to_date_local(v: str | datetime | date, tz: ZoneInfo) -> date:
     return to_dt(v).astimezone(tz).date()
 
 
+_OUTER = {"ok", "data", "meta", "error", "grade", "tool"}
+_INNER = {"status", "replayed", "response", "tool", "ok", "meta", "request_id"}
+
+
 def _unwrap(res: Any) -> Any:
-    """World answers may be wrapped as {"ok": true, "data": {...}}."""
-    if isinstance(res, dict) and set(res.keys()) <= {"ok", "data", "meta"} and "data" in res:
-        return res["data"]
+    """The tool's own answer, without transport envelopes. Seen in the worlds:
+    {"ok": true, "data": {...}, "error": null, "grade": null} around
+    {"status": "ok", "replayed": false, "response": {...}, "tool": "..."}; either may be absent."""
+    for _ in range(4):
+        if isinstance(res, dict) and "data" in res and set(res) <= _OUTER and isinstance(res["data"], (dict, list)):
+            res = res["data"]
+        elif isinstance(res, dict) and "response" in res and set(res) <= _INNER and ("replayed" in res or "status" in res):
+            res = res["response"]
+        else:
+            break
     return res
 
 

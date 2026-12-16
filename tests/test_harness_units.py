@@ -60,3 +60,14 @@ def test_extract_file_formats():
     assert extract_file(f"=== FILE: tests/test_decide.py ===\n{body}=== END FILE ===", "tests/test_decide.py")
     assert extract_file("```python\ndef decide(f, r, p):\n    return {}\n```", "app/decide.py")
     assert extract_file("def helper():\n    pass\n", "app/decide.py") is None  # no decide() in it
+
+
+def test_world_envelopes_unwrapped():
+    from harness.kit.runtime.context import _unwrap
+    inner = {"text": "hi", "ticket": {"id": "TK-1", "status": "open"}}
+    real = {"ok": True, "data": {"status": "ok", "replayed": False, "response": inner, "tool": "helpdesk_get_ticket"},
+            "error": None, "grade": None}
+    assert _unwrap(real) == inner
+    assert _unwrap({"ok": True, "data": inner}) == inner
+    assert _unwrap(inner) == inner
+    assert _unwrap({"status": "open", "text": "x"}) == {"status": "open", "text": "x"}
