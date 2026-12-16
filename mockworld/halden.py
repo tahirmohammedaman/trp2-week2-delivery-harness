@@ -209,8 +209,12 @@ class World:
             t = s["tickets"].get(a["ticket_id"])
             if not t:
                 raise ToolErr("not_found", "no such ticket")
-            return {"ticket_id": a["ticket_id"], "ticket": {**{k: v for k, v in t.items() if k != "text"}, "text": ""},
-                    "text": t["text"], "replies": t["replies"], "merged_into": None}
+            # the real world's shape (Halden run 1): counts for replies/notes, the ticket record nested
+            return {"merged_into": "", "notes": len(t["notes"]), "replies": len(t["replies"]), "text": t["text"],
+                    "ticket": {"id": a["ticket_id"], "customer": t.get("customer_id"), "email": t.get("email"),
+                               "order_id": t.get("order_id"), "channel": t.get("channel", "email"), "text": t["text"],
+                               "status": t["status"], "created_at": t.get("created_at")},
+                    "ticket_id": a["ticket_id"]}
         if tool == "helpdesk_reply":
             s["tickets"][a["ticket_id"]]["replies"].append(a["text"]); return {"ok": True}
         if tool == "helpdesk_note":
@@ -227,7 +231,18 @@ class World:
             o = s["orders"].get(a["order_id"])
             if not o:
                 raise ToolErr("not_found", "no such order")
-            return {"order_id": a["order_id"], **copy.deepcopy(o)}
+            lines = {}
+            for ln in o["lines"]:
+                refunded = sum(r["amount"] for r in s["refunds"] if r["order_id"] == a["order_id"] and r["line_id"] == ln["line_id"])
+                lines[ln["line_id"]] = {"line_id": ln["line_id"], "sku": ln["sku"], "name": ln["name"], "qty": 1,
+                                        "paid": ln["paid"], "list_price": ln["list_price"], "final_sale": ln["final_sale"],
+                                        "parts": copy.deepcopy(ln.get("parts") or []), "refunded": refunded, "credited": 0,
+                                        "remaining": ln["paid"] - refunded}
+            out = {"id": a["order_id"], "customer": o["customer_id"], "email": o["customer_email"],
+                   "delivered_on": o["delivered_at"], "gift": o["gift"], "dispute_open": o["dispute_open"], "lines": lines}
+            if o.get("shipping_fee"):
+                out["shipping_fee"] = o["shipping_fee"]
+            return {"order": out}
         if tool == "payments_find_orders":
             c = a.get("customer")
             return {"orders": [oid for oid, o in s["orders"].items() if c in (o["customer_id"], o["customer_email"])]}
@@ -331,6 +346,13 @@ def make_app(world: World) -> Starlette:
                            "error": None, "grade": None}
                 out = {"content": [{"type": "text", "text": json.dumps(res)}], "structuredContent": res}
             except ToolErr as e:
+                if e.code == "not_found" and p["name"].split("_")[0] in ("helpdesk", "payments", "teamchat", "policy"):
+                    # the real world answers an unknown id inside the envelope, not as a tool error
+                    kind = p["name"].split("_")[-1]
+                    res = {"ok": True, "data": {"status": "error", "replayed": False, "response": {"error": f"{kind}_unknown"},
+                                                "tool": p["name"]}, "error": None, "grade": None}
+                    out = {"content": [{"type": "text", "text": json.dumps(res)}], "structuredContent": res}
+                    return JSONResponse({"jsonrpc": "2.0", "id": mid, "result": out})
                 err = {"error": {"code": e.code, "message": str(e)}}
                 out = {"content": [{"type": "text", "text": json.dumps(err)}], "structuredContent": err, "isError": True}
             return JSONResponse({"jsonrpc": "2.0", "id": mid, "result": out})
