@@ -20,7 +20,7 @@ from ..store import now_ms, store
 log = logging.getLogger("router")
 
 ROUTES: dict[str, dict] = {
-    "discover":  {"harness": "harness.discovery", "providers": ["gemini", "mistral", "cerebras", "openrouter", "groq", "gemini-lite"], "timeout_s": 90},
+    "discover":  {"harness": "harness.discovery", "providers": ["groq", "cerebras", "mistral", "gemini", "openrouter", "gemini-lite"], "timeout_s": 90},
     "analyse":   {"harness": "harness.mold", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 180},
     "plan":      {"harness": "harness.plan", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 180},
     "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "mistral", "openrouter", "gemini-lite"], "timeout_s": 300},
@@ -50,12 +50,15 @@ class StageCall:
 
 async def call_stage(stage: str, system: str, user: str, *, run_id: str | None, product_id: str | None,
                      order_id: str | None = None, max_tokens: int = 16000, temperature: float = 0.1,
-                     note: str = "", json_mode: bool = True, avoid_family: str | None = None) -> StageCall:
+                     note: str = "", json_mode: bool = True, avoid_family: str | None = None,
+                     deadline: float | None = None) -> StageCall:
     route = ROUTES[stage]
     errors = []
     started = now_ms()
     t0 = time.time()
     patience = float(os.environ.get("HARNESS_STAGE_PATIENCE_S", "1200")) if stage != "change" else 120.0
+    if deadline is not None:
+        patience = max(0.0, min(patience, deadline - t0))
     attempt = 0
     while True:
         attempt += 1

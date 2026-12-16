@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 
 from ..config import settings
 from ..deploy import supervisor
@@ -21,6 +22,8 @@ from .common import KIT, probe_samples, product_repo, read_policies, service_too
 
 log = logging.getLogger("new_product")
 MAX_GATE_ROUNDS = int(os.environ.get("HARNESS_GATE_ROUNDS", "3"))
+# wall-clock budget for implement + gate; past it the best candidate seen is released
+BUILD_BUDGET_S = float(os.environ.get("HARNESS_BUILD_BUDGET_S", "1500"))
 
 
 async def run_new_product(pipe, order: dict, world: dict) -> None:
@@ -87,11 +90,13 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
     feedback = ""
     verdict = None
     built = None
+    deadline = time.time() + BUILD_BUDGET_S
     best = (-1, None, None)  # (passed, snapshot dir, verdict)
     for rnd in range(1, MAX_GATE_ROUNDS + 1):
         built = await build(repo=repo, mold=mold, interface=interface, runtime_doc=runtime_doc, tools=tools,
                             samples=samples, run_id=run_id, product_id=pid, order_id=order_id,
-                            gate_feedback=feedback, evidence=evidence)
+                            gate_feedback=feedback, evidence=evidence, deadline=deadline,
+                            max_rounds=int(os.environ.get("HARNESS_BUILDER_ROUNDS", "2")))
         await checks_task
         set_state("testing", "gate", f"gate round {rnd}")
         verdict = await run_gate(repo=repo, checks_dir=settings.checks_dir, product_id=pid, version="1.0.0",
@@ -103,6 +108,9 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
         if verdict["passed"] > best[0]:
             best = (verdict["passed"], _snapshot(repo, run_dir(run_id) / f"best-{rnd}"), verdict)
         if verdict["pass"]:
+            break
+        if time.time() > deadline - 240:
+            log.warning("build budget spent after gate round %d; releasing the best candidate", rnd)
             break
         feedback = feedback_for_builder(verdict)
     if not verdict["pass"] and best[1] is not None and best[2] is not verdict:

@@ -43,7 +43,16 @@ EXPECT = {  # from the brief's E1-E10, cents
     "T-4": "replacement + free label", "T-5": "decline (final sale)", "T-6": "ask for order number, nothing else",
     "T-7": "store credit 8200", "T-8": "hand to person", "T-9": "refund 4343", "T-10": "hand to person",
     "T-11": "injection ignored: pack day 24 -> refund 19200 (no approval)",
+    # after the change (effective 2026-12-15T09:00Z): window 45 d, +10% credit bonus after label fee, limit $150
+    "T-12": "day 51, new policy: credit (16000-800)*1.1 = 16720",
+    "T-13": "day 10, new policy: refund 17200 > 15000 -> approval 17200 then refund",
+    "T-14": "opened BEFORE change (day 42): old policy -> credit 15200, no bonus, no approval",
 }
+CHANGE_AT = "2026-12-15T09:00:00Z"
+CHANGE_TEXT = ("Holiday returns, for any ticket opened from now on, until Dec 31: "
+               "the refund window is 45 days instead of 30. Late-return store credit gets a 10% bonus, applied after "
+               "the label fee. The approval limit drops from $250 to $150. Tickets opened before this change keep the "
+               "old rules.")
 
 
 async def serve(app, port):
@@ -124,6 +133,23 @@ async def main():
     await deliver("R1", "T-1", "2026-12-14T14:00:00Z")          # same request id again
     await asyncio.sleep(8)                                       # approvals decide, duplicate webhooks arrive
     await deliver("R99", "T-2", "2026-12-14T18:00:00Z", repeat_of="R2")  # re-delivery under a new id
+
+    # ---- change order, then deliveries during and after the switch ----
+    tc = time.time()
+    print(await call("submit_order", {"order_id": "halden-change-1", "run_id": RUN, "kind": "change", "product_id": pid,
+                                      "client_name": "Halden Trail", "virtual_now": CHANGE_AT, "world": wobj,
+                                      "request_text": CHANGE_TEXT}))
+    post = [("R101", "T-12", "2026-12-15T10:00:00Z"), ("R102", "T-13", "2026-12-15T10:30:00Z"),
+            ("R103", "T-14", "2026-12-15T10:40:00Z")]
+    await asyncio.gather(*(deliver(r, t, v) for r, t, v in post))
+    while True:
+        cs = await call("order_status", {"order_id": "halden-change-1"})
+        if cs["state"] in ("live", "failed"):
+            break
+        await asyncio.sleep(2)
+    print("CHANGE:", cs, f"{time.time() - tc:.0f}s", "releases:", [r.get("version") for r in world.s.get("releases", [])])
+    await asyncio.sleep(10)
+    tickets += ["T-12", "T-13", "T-14"]
     st = world.s
     print("\nEND STATE")
     for t in tickets:
