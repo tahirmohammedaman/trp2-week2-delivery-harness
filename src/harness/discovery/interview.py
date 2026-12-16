@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import logging
 
 from ..stages.router import call_stage
@@ -68,8 +69,7 @@ async def interview(w, order: dict, *, policy_text: str = "", product_id: str) -
         try:
             fu = await call_stage("discover", FOLLOW_SYSTEM, json.dumps(fctx, indent=1), run_id=run_id,
                                   product_id=product_id, order_id=order_id, note="follow-ups")
-            asked = {r["question"].strip().lower() for r in log_rows}
-            fq = [q for q in _clean(fu.result.data, people) if q["question"].strip().lower() not in asked][:min(left, 16)]
+            fq = _fresh(_clean(fu.result.data, people), log_rows)[:min(left, 16)]
             log_rows += await _ask_all(w, run_id, order_id, fq, start=len(log_rows) + 1)
         except Exception as e:
             log.warning("follow-up round failed: %s", e)
@@ -88,12 +88,40 @@ def _clean(data, people) -> list[dict]:
     return out
 
 
+def _words(t: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9$]+", (t or "").lower()) if len(w) > 2}
+
+
+def _fresh(qs: list[dict], log_rows: list[dict]) -> list[dict]:
+    """Drop follow-ups that repeat an earlier question (word overlap), and anyone who keeps giving one stock answer."""
+    by_person: dict[str, list[str]] = {}
+    for r in log_rows:
+        by_person.setdefault(r.get("persona_id"), []).append((r.get("answer") or "").strip().lower())
+    stock = {p for p, ans in by_person.items() if len(ans) >= 3 and len(set(ans)) <= max(1, len(ans) // 4)}
+    seen = [_words(r.get("question", "")) for r in log_rows]
+    out = []
+    for q in qs:
+        if q.get("persona_id") in stock:
+            continue
+        w = _words(q["question"])
+        if any(w and len(w & s) / max(1, len(w | s)) > 0.5 for s in seen):
+            continue
+        seen.append(w)
+        out.append(q)
+    return out
+
+
 async def _ask_all(w, run_id: str, order_id: str, qs: list[dict], start: int) -> list[dict]:
     sem = asyncio.Semaphore(3)
     rows: list[dict | None] = [None] * len(qs)
 
+    answers: dict[str, list[str]] = {}
+
     async def one(i: int, q: dict) -> None:
         async with sem:
+            got = answers.get(q["persona_id"], [])
+            if len(got) >= 3 and len(set(got[-3:])) == 1:
+                return  # this person keeps giving one stock answer: more questions add nothing
             qid = f"Q{start + i:02d}"
             try:
                 ans = await w.factory.call_retry("ask_person", {"persona_id": q["persona_id"], "question": q["question"]})
@@ -105,6 +133,7 @@ async def _ask_all(w, run_id: str, order_id: str, qs: list[dict], start: int) ->
                           (run_id, order_id, q["persona_id"], f"{qid} {q['topic']} [{q.get('rule') or '-'}]",
                            q["question"], text, now_ms()))
             rows[i] = {"qid": qid, **q, "answer": text}
+            answers.setdefault(q["persona_id"], []).append(text.strip().lower())
 
     await asyncio.gather(*(one(i, q) for i, q in enumerate(qs)))
     return [r for r in rows if r]
