@@ -1,0 +1,6 @@
+[
+ {"run_id": "01a27fbc-5660-7636-b0a6-c394bd42a1c0", "scenario": "halden-trail", "label": "Halden run 1", "composite": 56, "repo": "https://github.com/trp-harness-tahir/halden-trail-halden-trail-returns"},
+ {"run_id": "01a27fef-de7a-7445-967b-450c6eb4ee6a", "scenario": "halden-trail", "label": "Halden run 2", "composite": 59, "repo": "https://github.com/trp-harness-tahir/halden-trail-halden-trail-returns"},
+ {"run_id": "01a28017-375d-709c-9819-23ad2398cacb", "scenario": "halden-trail", "label": "Halden run 3", "composite": 74, "repo": "https://github.com/trp-harness-tahir/halden-trail-halden-trail-returns"},
+ {"run_id": "01a28030-3c48-75a1-861d-dff5cdbdc909", "scenario": "halden-trail", "label": "Halden run 4", "composite": 79, "submitted": true, "repo": "https://github.com/trp-harness-tahir/halden-trail-halden-trail-returns"}
+]

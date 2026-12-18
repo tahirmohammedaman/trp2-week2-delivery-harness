@@ -1,0 +1,79 @@
+# Results
+
+<!-- generated: scripts/records.py -->
+
+### Runs
+
+| run | scenario | Sim Hours composite (debrief) | submitted |
+|---|---|---|---|
+| Halden run 1 `01a27fbc` | halden-trail | 56 |  |
+| Halden run 2 `01a27fef` | halden-trail | 59 |  |
+| Halden run 3 `01a28017` | halden-trail | 74 |  |
+| Halden run 4 `01a28030` | halden-trail | 79 | yes |
+
+### Time to release and to change
+
+| run | order accepted -> 1.0.0 live (release record) | change order -> new version live | gate rounds |
+|---|---|---|---|
+| Halden run 1 | 23.6 min | 32 s | 3 |
+| Halden run 2 | 23.6 min | 13 s | 3 |
+| Halden run 3 | 11.2 min | 27 s | 2 |
+| Halden run 4 | 16.4 min | 47 s | 2 |
+
+### Cost and time per stage (from ledger/)
+
+Wall time is the sum of the stage's model calls; calls of one stage often run in parallel.
+
+| run | stage | model calls | wall time (sum of calls) | tokens in | tokens out | cost |
+|---|---|---|---|---|---|---|
+| Halden run 1 | discover | 2 | 13 s | 5843 | 5261 | $0.0000 |
+| Halden run 1 | analyse | 1 | 289 s | 6756 | 7284 | $0.0000 |
+| Halden run 1 | plan | 1 | 296 s | 13583 | 7981 | $0.0000 |
+| Halden run 1 | implement | 5 | 13.3 min | 69285 | 92912 | $0.0000 |
+| Halden run 1 | examine | 6 | 86 s | 24117 | 19672 | $0.0000 |
+| Halden run 1 | audit | 3 | 56 s | 18269 | 5023 | $0.0000 |
+| Halden run 1 | change | 2 | 7 s | 8425 | 2075 | $0.0000 |
+| Halden run 2 | discover | 2 | 171 s | 4914 | 2369 | $0.0000 |
+| Halden run 2 | analyse | 1 | 42 s | 7801 | 6955 | $0.0000 |
+| Halden run 2 | plan | 1 | 31 s | 12257 | 9377 | $0.0000 |
+| Halden run 2 | implement | 7 | 12.5 min | 116645 | 120398 | $0.0000 |
+| Halden run 2 | examine | 8 | 80 s | 31396 | 23230 | $0.0000 |
+| Halden run 2 | audit | 3 | 11.5 min | 16939 | 3324 | $0.0000 |
+| Halden run 2 | change | 2 | 5 s | 8444 | 868 | $0.0000 |
+| Halden run 3 | discover | 2 | 9 s | 5321 | 3206 | $0.0000 |
+| Halden run 3 | analyse | 1 | 63 s | 6295 | 6514 | $0.0000 |
+| Halden run 3 | plan | 1 | 66 s | 12767 | 8780 | $0.0000 |
+| Halden run 3 | implement | 4 | 593 s | 72122 | 62465 | $0.0000 |
+| Halden run 3 | examine | 7 | 145 s | 28579 | 18157 | $0.0000 |
+| Halden run 3 | audit | 3 | 10.0 min | 16597 | 2114 | $0.0000 |
+| Halden run 3 | change | 2 | 19 s | 8185 | 1273 | $0.0000 |
+| Halden run 4 | discover | 2 | 12 s | 5934 | 4147 | $0.0000 |
+| Halden run 4 | analyse | 1 | 53 s | 7083 | 9393 | $0.0000 |
+| Halden run 4 | plan | 1 | 46 s | 13876 | 12070 | $0.0000 |
+| Halden run 4 | implement | 8 | 14.4 min | 166256 | 155015 | $0.0000 |
+| Halden run 4 | examine | 2 | 27 s | 8963 | 7000 | $0.0000 |
+| Halden run 4 | audit | 1 | 215 s | 7128 | 1849 | $0.0000 |
+| Halden run 4 | change | 2 | 37 s | 10297 | 1754 | $0.0000 |
+
+### Per accepted change (from ledger/)
+
+| run | change | path | change stage time | regression gate | ledger note |
+|---|---|---|---|---|---|
+| Halden run 1 | halden-change-1 | structural (builder patch) | 32 s | change regression: 13/19 | 1.1.0 live in 31.8s (structural) |
+| Halden run 2 | halden-change-1 | structural (builder patch) | 13 s | change regression: 5/17 | 1.1.0 live in 13.3s (structural) |
+| Halden run 3 | halden-change-1 | structural (builder patch) | 27 s | change regression: 9/10 | 1.1.0 live in 27.4s (structural) |
+| Halden run 4 | halden-change-1 | structural (builder patch) | 47 s | change regression: 7/8 | 1.1.0 live in 47.4s (structural) |
+
+### Per delivery (from deliveries/ and readings/)
+
+Answer time is from the relay item's arrival at the front door to the answer. Reader calls are the
+product's model reads of customer text (one per ticket, cached; re-deliveries reuse it).
+
+| run | deliveries | handled | deferred | by version | median answer | p95 answer | held for change (count, max) | reader calls | reader cost | cost per delivery |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Halden run 1 | 27 | 27 | 0 | 1.0.0: 24, 1.1.0: 3 | 16 s | 48 s | 0, - | 27 | $0.0000 | $0.0000 |
+| Halden run 2 | 27 | 27 | 0 | 1.0.0: 24, 1.1.0: 3 | 16 s | 40 s | 0, - | 27 | $0.0000 | $0.0000 |
+| Halden run 3 | 27 | 27 | 0 | 1.0.0: 24, 1.1.0: 3 | 16 s | 30 s | 0, - | 27 | $0.0000 | $0.0000 |
+| Halden run 4 | 27 | 27 | 0 | 1.0.0: 24, 1.1.0: 3 | 11 s | 37 s | 1, 11 s | 27 | $0.0000 | $0.0000 |
+
+<!-- end generated -->

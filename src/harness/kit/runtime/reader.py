@@ -42,6 +42,9 @@ class Reader:
                 if isinstance(res.data, dict):
                     out = dict(res.data)
                     out["_model"] = f"{res.provider}/{res.model}"
+                    # what this reading cost: exported per delivery for RESULTS.md
+                    out["_usage"] = {"tokens_in": res.tokens_in, "tokens_out": res.tokens_out,
+                                     "cost_usd": res.cost_usd, "seconds": round(res.seconds, 3)}
                     return out
             except LlmError as e:
                 log.warning("reader %s failed: %s", p, e)

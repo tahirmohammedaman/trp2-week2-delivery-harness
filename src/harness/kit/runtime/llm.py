@@ -35,9 +35,11 @@ DEFAULT_MODELS = {
     "cerebras": _models("HARNESS_CEREBRAS_MODELS", "gpt-oss-120b,qwen-3-235b-a22b-instruct-2507"),
     "openrouter": _models("HARNESS_OPENROUTER_MODELS", "openrouter/free,z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free"),
     # the cohort's own metered key (10 Academy, OpenAI-compatible); models set per role in .env / routing
-    "tenx": _models("HARNESS_TENX_MODELS", ""),
-    "tenx-fast": _models("HARNESS_TENX_FAST_MODELS", ""),
-    "tenx-alt": _models("HARNESS_TENX_ALT_MODELS", ""),
+    # OpenRouter ids (19 Dec 2026 price list): builder Sonnet 5.5 ($2/$10 per Mtok), fast paths Haiku 5.5 ($0.1/$0.5),
+    # examiner a different family from the builder: GPT-6.1 Sol ($2/$10), then DeepSeek V4 Pro
+    "tenx": _models("HARNESS_TENX_MODELS", "anthropic/claude-sonnet-5.5,openai/gpt-6.1-sol"),
+    "tenx-fast": _models("HARNESS_TENX_FAST_MODELS", "anthropic/claude-haiku-5.5,deepseek/deepseek-v4.1-flash"),
+    "tenx-alt": _models("HARNESS_TENX_ALT_MODELS", "openai/gpt-6.1-sol,deepseek/deepseek-v4-pro"),
 }
 ENV_PREFIX = {"gemini": "GEMINI_API_KEY", "gemini-pro": "GEMINI_API_KEY", "gemini-lite": "GEMINI_API_KEY",
               "groq": "GROQ_API_KEY", "mistral": "MISTRAL_API_KEY", "cerebras": "CEREBRAS_API_KEY",

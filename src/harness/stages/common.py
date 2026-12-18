@@ -107,7 +107,8 @@ async def probe_samples(w, tools: list[dict], corpus: str, limit_per_tool: int =
     earlier answers, to give the builder real response shapes. Writes are never called here. Only
     successful answers count toward the limit; at most one error answer is kept per tool."""
     from ..kit.runtime.context import _unwrap
-    ids = set(re.findall(r"\b[A-Z]{1,6}-?\d{2,8}\b", corpus))
+    # LR-1, TK-104, HO-115, ORD123: dashed ids may have one digit (Larkspur's LR-1); undashed need two (not rule ids)
+    ids = set(re.findall(r"\b[A-Z]{1,6}-\d{1,8}\b|\b[A-Z]{1,6}\d{2,8}\b", corpus))
     emails = set(re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", corpus))
     samples: dict[str, list] = {}
     tried: set = set()

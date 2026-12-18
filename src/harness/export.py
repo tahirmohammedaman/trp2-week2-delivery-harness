@@ -5,6 +5,7 @@
   deliveries/<run>.jsonl      each delivery: request id, version that served it, status, times, held ms
   releases/<run>.jsonl        each release: version, commit, time, port, state
   events/<run>.jsonl          timeline (order states, switch, change gate) for the change-over story
+  readings/<run>.jsonl        the product's model reads of customer text, with model and usage (cost per delivery)
 
   uv run python -m harness.export --run RUN_ID [--out DIR]
 """
@@ -53,9 +54,30 @@ def export_run(run_id: str, out: Path) -> dict:
     ev = store.all("SELECT * FROM events WHERE run_id=? ORDER BY id", (run_id,))
     _jsonl(out / "events" / f"{run_id}.jsonl", [{"at": _iso(e["at_ms"]), "kind": e["kind"], **json.loads(e["data"] or "{}")} for e in ev])
     counts["events"] = len(ev)
+    counts["readings"] = _export_readings(run_id, out)
     wh = store.all("SELECT run_id, webhook_id, type, received_ms, routed_version FROM webhooks WHERE run_id=?", (run_id,))
     _jsonl(out / "deliveries" / f"{run_id}.webhooks.jsonl", [{**w, "received": _iso(w["received_ms"])} for w in wh])
     return counts
+
+
+def _export_readings(run_id: str, out: Path) -> int:
+    """The product's model reads of customer text (one per subject), with model and usage, from its state db."""
+    import sqlite3
+    rows = []
+    for db_path in settings.products_dir.glob(f"*/state/{run_id}.sqlite"):
+        try:
+            db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            db.row_factory = sqlite3.Row
+            for r in db.execute("SELECT subject, reading, model, at_ms FROM readings ORDER BY at_ms"):
+                reading = json.loads(r["reading"] or "{}")
+                rows.append({"product_id": db_path.parent.parent.name, "subject": r["subject"], "model": r["model"],
+                             "usage": reading.get("_usage"), "at": _iso(r["at_ms"]),
+                             "reading": {k: v for k, v in reading.items() if not k.startswith("_")}})
+            db.close()
+        except sqlite3.Error:
+            continue
+    _jsonl(out / "readings" / f"{run_id}.jsonl", rows)
+    return len(rows)
 
 
 def _jsonl(path: Path, rows: list[dict]) -> None:
@@ -69,7 +91,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", required=True)
     ap.add_argument("--out", default=str(settings.root))
+    ap.add_argument("--only", choices=["readings"], help="write only this record (keeps a closed run's committed files)")
     a = ap.parse_args()
+    if a.only == "readings":
+        print({"readings": _export_readings(a.run, Path(a.out))})
+        return
     print(export_run(a.run, Path(a.out)))
 
 

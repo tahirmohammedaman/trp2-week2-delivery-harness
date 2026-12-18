@@ -89,9 +89,27 @@ async def call_stage(stage: str, system: str, user: str, *, run_id: str | None, 
     raise RuntimeError(f"stage {stage}: no provider answered ({time.time() - t0:.0f}s): {errors[-4:]}")
 
 
+def _metered_spent_usd() -> float:
+    """Cost of metered (tenx) calls in the ledger over the last 24 h."""
+    r = store.one("SELECT COALESCE(SUM(cost_usd), 0) AS c FROM ledger WHERE model LIKE 'tenx%' AND started_ms > ?",
+                  (now_ms() - 86_400_000,))
+    return float(r["c"] if r else 0.0)
+
+
+def _metered_ok() -> bool:
+    cap = float(os.environ.get("HARNESS_TENX_BUDGET_USD", "10"))
+    spent = _metered_spent_usd()
+    if spent >= cap:
+        log.warning("metered key: $%.2f spent in 24 h, cap $%.2f: using free tiers only", spent, cap)
+        return False
+    return True
+
+
 async def _try_chain(route, system, user, max_tokens, temperature, json_mode, avoid_family, errors):
     for provider in route["providers"]:
         if not available(provider):
+            continue
+        if provider.startswith("tenx") and not _metered_ok():
             continue
         models = [m for m in models_for(provider) if not avoid_family or family(m) != avoid_family]
         if not models:

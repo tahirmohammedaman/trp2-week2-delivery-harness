@@ -118,6 +118,8 @@ async def restore_live(pipeline) -> None:
         world = load_run_secrets(r["run_id"])
         if not world:
             continue
+        if _expired(world):
+            continue  # a closed run: restarting its app would rewrite its release record
         if not release_dir(r["product_id"], r["version"]).exists():
             continue
         try:
@@ -128,6 +130,17 @@ async def restore_live(pipeline) -> None:
             continue
         await pipeline.traffic.switch_live(r["run_id"], r["product_id"], app)
         log.info("restored %s %s on %d", r["product_id"], r["version"], r["port"])
+
+
+def _expired(world: dict) -> bool:
+    from datetime import datetime, timezone
+    exp = world.get("expires_at")
+    if not exp:
+        return False
+    try:
+        return datetime.fromisoformat(str(exp).replace("Z", "+00:00")) < datetime.now(timezone.utc)
+    except ValueError:
+        return False
 
 
 def _pidfile(product_id: str, version: str) -> Path:
