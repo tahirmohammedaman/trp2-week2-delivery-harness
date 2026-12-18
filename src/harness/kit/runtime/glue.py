@@ -23,6 +23,8 @@ _iface_path = ROOT / "mold" / "interface.json"
 IFACE: dict = json.loads(_iface_path.read_text()) if _iface_path.exists() else {}
 ACTION_TOOLS: dict = IFACE.get("action_tools") or {}
 READING_SCHEMA: dict = IFACE.get("reading_schema") or {"type": "object"}
+READING_INSTRUCTIONS: str = (str(IFACE.get("reading_instructions") or "").strip()
+                             or "Classify the customer's message for the fields of the schema.")
 TIME_KEYS = ("ticket_created_at", "opened_at", "created_at", "ticket_opened_at", "request_created_at")
 
 _gather = importlib.import_module("app.gather").gather
@@ -48,14 +50,34 @@ def _spec(action_type: str) -> dict | None:
 
 
 def _subject(delivery: dict) -> str:
+    """The thing a delivery is about, stable across re-deliveries (which carry a NEW request_id).
+    A ticket or case id when there is one; for a scheduled job, its kind and payload (job, week, ...)."""
     p = delivery.get("payload") or {}
-    for k in ("ticket_id", "case_id", "order_id", "subject"):
+    for k in ("ticket_id", "case_id", "subject"):
+        if p.get(k):
+            return str(p[k])
+    kind = str(delivery.get("kind") or "")
+    if is_job(delivery):
+        parts = [f"{k}={p[k]}" for k in sorted(p) if k != "repeat_of" and isinstance(p[k], (str, int, float)) and p[k] != ""]
+        return ":".join(["job", kind.split(".", 1)[-1]] + parts)
+    for k in ("order_id",):
         if p.get(k):
             return str(p[k])
     for k, v in p.items():
         if k.endswith("_id") and v and k != "repeat_of":
             return str(v)
+    if p:
+        parts = [f"{k}={p[k]}" for k in sorted(p) if k != "repeat_of" and isinstance(p[k], (str, int, float))]
+        if parts:
+            return ":".join([kind or "delivery"] + parts)
     return str(delivery.get("request_id"))
+
+
+def is_job(delivery: dict) -> bool:
+    """Scheduled work (schedule.packing_report, schedule.daily_summary, ...): no customer wrote it."""
+    kind = str(delivery.get("kind") or "")
+    p = delivery.get("payload") or {}
+    return kind.startswith("schedule.") or ("job" in p and not p.get("ticket_id"))
 
 
 def _dig(obj, path: str):
@@ -137,10 +159,11 @@ def _key(spec: dict, *, action: dict, facts: dict, subject: str, idx: int, atype
     return re.sub(r":+$", "", key) or f"{subject}:{atype}:{idx}"
 
 
-async def _execute(ctx, actions: list, *, facts: dict, plan: dict, subject: str, phase: str) -> list:
+async def _execute(ctx, actions: list, *, facts: dict, plan: dict, subject: str, phase: str, depth: int = 0,
+                   money_seen: dict | None = None) -> list:
     done = []
     seen: dict[str, int] = {}
-    money_seen: dict[str, bool] = {}
+    money_seen = {} if money_seen is None else money_seen
     for idx, a in enumerate(actions or []):
         if not isinstance(a, dict) or not a.get("type"):
             continue
@@ -165,9 +188,36 @@ async def _execute(ctx, actions: list, *, facts: dict, plan: dict, subject: str,
             key = f"{key}:{n}"
         if phase != "main":
             key = f"{key}:{phase}"
-        res = await ctx.act(spec["tool"], args, key=key)
-        done.append({"type": a["type"], "tool": spec["tool"], "key": key, "ok": not (isinstance(res, dict) and res.get("error"))})
+        try:
+            res = await ctx.act(spec["tool"], args, key=key)
+        except Exception as e:  # a definite refusal (McpError): only a plan fallback may continue the case
+            if not (isinstance(a.get("on_error"), list) and a["on_error"]):
+                raise
+            res = {"error": getattr(e, "code", None) or type(e).__name__, "message": str(e)[:300]}
+        ok = not failed(res)
+        done.append({"type": a["type"], "tool": spec["tool"], "key": key, "ok": ok})
+        if not ok:
+            ctx.store.log(ctx.version, "glue.action_failed", subject=subject, action=a, phase=phase,
+                          result=res if isinstance(res, dict) else str(res))
+            fallback = a.get("on_error")
+            if isinstance(fallback, list) and fallback and depth < 2:
+                # the world refused this step (e.g. a replacement out of stock): the plan's fallback replaces
+                # the rest of this branch, so the customer is not told about a step that did not happen
+                done += await _execute(ctx, fallback, facts=facts, plan=plan, subject=subject,
+                                       phase=f"{phase}-onerr{idx}", depth=depth + 1, money_seen=money_seen)
+                break
     return done
+
+
+def failed(res) -> bool:
+    """A world answer that reports an error, even inside a successful envelope ({"error": "out_of_stock"})."""
+    if not isinstance(res, dict):
+        return False
+    if res.get("ignored"):
+        return False
+    if res.get("error") or res.get("ok") is False or res.get("isError") or res.get("status") == "error":
+        return True
+    return False
 
 
 async def handle_delivery(ctx, delivery: dict) -> dict:
@@ -178,8 +228,12 @@ async def handle_delivery(ctx, delivery: dict) -> dict:
         if not isinstance(facts, dict):
             facts = {"value": facts}
         text = ctx._texts.get(subject, "")
-        reading = await ctx.read_text(subject, text, schema=READING_SCHEMA,
-                                      instructions="Classify the customer's message for the fields of the schema.")
+        if is_job(delivery) and not text.strip():
+            # scheduled work has no customer text: nothing for a model to read
+            reading = {"_model": "none", "no_customer_text": True, "intent": "scheduled_job", "confidence": 1.0}
+        else:
+            reading = await ctx.read_text(subject, text, schema=READING_SCHEMA,
+                                          instructions=READING_INSTRUCTIONS)
         when = _opened_at(facts) or delivery.get("virtual_now")
         policy = ctx.policy_at(when)
         plan = _decide(facts, reading, policy)

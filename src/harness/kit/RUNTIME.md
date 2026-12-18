@@ -20,12 +20,27 @@ version starts (an approval request) is finished by the next.
   the interface's `action_tools` with its key recipe. If `plan["approval"]["required"]`, it posts
   the approval request first and runs `actions` only after approval.decided approves
   (`plan["on_reject"]` when rejected).
+- An action may carry `"on_error": [actions]`: if the world answers that step with an error (even
+  inside a successful answer, e.g. `{"error": "out_of_stock"}`) or refuses it, the runtime runs
+  `on_error` INSTEAD of the rest of the list (so the customer is never told about a step that did
+  not happen). Use it for ordered remedies: "replacement first; refund if out of stock" is one
+  replacement action whose `on_error` holds the refund, its reply and its status.
+- Scheduled work (`kind` starting `schedule.`, payload such as `{"job": "packing_report", "week":
+  "2026-W02"}`) goes through the same gather -> decide -> actions path. It has no customer text: the
+  runtime passes `reading = {"no_customer_text": true, "intent": "scheduled_job", "confidence": 1.0}`
+  and decide must NOT hand it to a person for low confidence. Its subject is the job and its payload,
+  so a re-delivery of the same job reuses the first decision. decide branches on
+  `facts["delivery_kind"]`.
 - `tests/test_decide.py`: `unittest` tests of `decide` (standard library only; run with
   `python -m unittest discover -s tests` from the repo root, no network).
 
 ## `delivery`
 
 `{"request_id", "kind", "virtual_now" (ISO, the world's clock), "payload": {...}, "run_id"}`.
+Kinds seen in Sim Hours: `ticket.created` `{"ticket_id", "order_id"}` (order_id may be empty), and
+scheduled jobs `schedule.packing_report` `{"job", "week": "YYYY-Www"}`, `schedule.weekly_report`,
+`schedule.daily_summary` `{"job"}`. Webhooks (approval.decided, refund.settled) are handled by the
+runtime, not by gather/decide.
 A re-delivery of an earlier request has a NEW request_id and the same payload: it must get the
 same decision and must not act twice.
 

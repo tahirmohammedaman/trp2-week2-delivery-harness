@@ -159,3 +159,57 @@ def test_money_tools_detected():
     from runtime.glue import _is_money
     assert _is_money("payments_refund") and _is_money("payments_credit")
     assert not _is_money("payments_label") and not _is_money("payments_get_order") and not _is_money("helpdesk_reply")
+
+
+def test_job_subject_is_stable_across_redelivery():
+    from runtime.glue import _subject, is_job
+    a = {"request_id": "schedule-1", "kind": "schedule.packing_report", "payload": {"job": "packing_report", "week": "2026-W02"}}
+    b = dict(a, request_id="redeliver-7", payload={"job": "packing_report", "week": "2026-W02", "repeat_of": "schedule-1"})
+    assert is_job(a) and _subject(a) == _subject(b) == "job:packing_report:job=packing_report:week=2026-W02"
+    assert not is_job({"kind": "ticket.created", "payload": {"ticket_id": "LR-1"}})
+    assert _subject({"kind": "ticket.created", "payload": {"ticket_id": "LR-1", "order_id": "O1"}}) == "LR-1"
+
+
+class _OutOfStockCtx(FakeCtx):
+    async def act(self, tool, args, key):
+        if key not in self.keys:
+            self.calls.append((tool, args, key))
+            self.keys[key] = {"error": "out_of_stock"} if tool == "payments_replacement" else {"ok": True}
+        return self.keys[key]
+
+
+def test_on_error_fallback_runs_instead_of_rest(glue):
+    g = glue(18000)
+    g.ACTION_TOOLS["replacement"] = {"tool": "payments_replacement", "args": {"line_id": "action.line_id"},
+                                     "key": "ticket:{ticket_id}:replacement:{line_id}"}
+    g._decide = lambda facts, reading, policy: {"outcome": "replacement", "actions": [
+        {"type": "replacement", "line_id": "L1", "on_error": [
+            {"type": "payments_refund", "order_id": "HT-1", "line_id": "L1", "amount": 5000},
+            {"type": "helpdesk_reply", "text": "Out of stock, refunded."}]},
+        {"type": "helpdesk_reply", "text": "Replacement on its way."}]}
+    ctx = _OutOfStockCtx()
+    asyncio.run(g.handle_delivery(ctx, DELIVERY))
+    asyncio.run(g.handle_delivery(ctx, dict(DELIVERY, request_id="R2")))
+    tools = [c[0] for c in ctx.calls]
+    assert tools == ["payments_replacement", "payments_refund", "helpdesk_reply"]
+    assert ctx.calls[2][1]["text"] == "Out of stock, refunded."
+
+
+def test_job_skips_reader(glue):
+    g = glue(18000)
+
+    class JobCtx(FakeCtx):
+        async def read_text(self, *a, **k):
+            raise AssertionError("no model read for scheduled work")
+    seen = {}
+    g._gather = _async_return({"week": "2026-W02"})
+    g._decide = lambda f, r, p: seen.setdefault("r", r) and {"outcome": "report", "actions": []}
+    asyncio.run(g.handle_delivery(JobCtx(), {"request_id": "s1", "kind": "schedule.packing_report",
+                                             "payload": {"job": "packing_report", "week": "2026-W02"}}))
+    assert seen["r"]["no_customer_text"] is True
+
+
+def _async_return(v):
+    async def f(ctx, d):
+        return v
+    return f

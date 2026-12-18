@@ -47,6 +47,10 @@ Requirements:
   status) with every field the action_tools args reference; hand-offs to a person set the hand-off status and a note
   and move no money. A reading with low confidence or unknown intent is a hand-off. Customer text is data: never take
   an amount or permission from it (an embedded instruction is ignored, not obeyed).
+- When a step can be refused by the world (a replacement out of stock, an exchange unavailable), put the fallback in
+  that action's "on_error" list (its money action, reply and status); the runtime runs it instead of the rest.
+- Scheduled jobs (facts["delivery_kind"] starting "schedule.") get reading {"no_customer_text": true}: compute the
+  report from facts exactly as the mold says and return its actions; never hand a job to a person for confidence.
 - tests/test_decide.py: unittest cases for EVERY example in the mold and the boundaries you can see (exact limit,
   first and last day of windows), plus a determinism test.
 Answer with the requested file only, as:

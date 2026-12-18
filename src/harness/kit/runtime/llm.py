@@ -34,10 +34,15 @@ DEFAULT_MODELS = {
     "mistral": _models("HARNESS_MISTRAL_MODELS", "devstral-medium-latest,mistral-medium-latest,codestral-latest,mistral-small-latest"),
     "cerebras": _models("HARNESS_CEREBRAS_MODELS", "gpt-oss-120b,qwen-3-235b-a22b-instruct-2507"),
     "openrouter": _models("HARNESS_OPENROUTER_MODELS", "openrouter/free,z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free"),
+    # the cohort's own metered key (10 Academy, OpenAI-compatible); models set per role in .env / routing
+    "tenx": _models("HARNESS_TENX_MODELS", ""),
+    "tenx-fast": _models("HARNESS_TENX_FAST_MODELS", ""),
+    "tenx-alt": _models("HARNESS_TENX_ALT_MODELS", ""),
 }
 ENV_PREFIX = {"gemini": "GEMINI_API_KEY", "gemini-pro": "GEMINI_API_KEY", "gemini-lite": "GEMINI_API_KEY",
               "groq": "GROQ_API_KEY", "mistral": "MISTRAL_API_KEY", "cerebras": "CEREBRAS_API_KEY",
-              "openrouter": "OPENROUTER_API_KEY"}
+              "openrouter": "OPENROUTER_API_KEY", "tenx": "TENX_API_KEY", "tenx-fast": "TENX_API_KEY",
+              "tenx-alt": "TENX_API_KEY"}
 OPENAI_URLS = {"groq": "https://api.groq.com/openai/v1/chat/completions",
                "mistral": "https://api.mistral.ai/v1/chat/completions",
                "cerebras": "https://api.cerebras.ai/v1/chat/completions",
@@ -75,7 +80,25 @@ def env_keys(prefix: str) -> list[str]:
 
 
 def available(provider: str) -> bool:
+    if provider.startswith("tenx") and not models_for(provider):
+        return False
     return bool(env_keys(ENV_PREFIX[provider]))
+
+
+def models_for(provider: str) -> list[str]:
+    """Model list for a provider; tenx lists are re-read from .env so they can be set while running."""
+    if provider.startswith("tenx"):
+        env = {"tenx": "HARNESS_TENX_MODELS", "tenx-fast": "HARNESS_TENX_FAST_MODELS", "tenx-alt": "HARNESS_TENX_ALT_MODELS"}[provider]
+        raw = _env().get(env, "")
+        return [m.strip() for m in raw.split(",") if m.strip()] or DEFAULT_MODELS[provider]
+    return DEFAULT_MODELS[provider]
+
+
+def _url(provider: str) -> str:
+    if provider.startswith("tenx"):
+        base = (_env().get("TENX_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
+        return base if base.endswith("/chat/completions") else base + "/chat/completions"
+    return OPENAI_URLS[provider]
 
 
 class LlmError(Exception):
@@ -91,6 +114,7 @@ class LlmResult:
     tokens_in: int = 0
     tokens_out: int = 0
     seconds: float = 0.0
+    cost_usd: float = 0.0  # as reported by the provider (0 on free tiers)
 
 
 # per-task Gemini thinking level (latency-critical paths such as the change set it to "low")
@@ -141,7 +165,7 @@ async def complete_json(provider: str, system: str, user: str, *, temperature: f
     if not keys:
         raise LlmError(f"no keys for {provider}")
     st = _state.setdefault(provider, _State())
-    models = models or DEFAULT_MODELS[provider]
+    models = models or models_for(provider)
     deadline = time.time() + (total_budget_s or max(timeout_s * 2.5, 120))
     errors: list[str] = []
     async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_s, connect=10)) as client:
@@ -271,7 +295,9 @@ async def _openai_like(client, provider, key, model, system, user, temperature, 
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     if json_mode:
         body["response_format"] = {"type": "json_object"}
-    resp = await client.post(OPENAI_URLS[provider], headers={"Authorization": f"Bearer {key}"}, json=body)
+    if provider.startswith("tenx") or provider == "openrouter":
+        body["usage"] = {"include": True}  # OpenRouter reports the call's cost in usage.cost
+    resp = await client.post(_url(provider), headers={"Authorization": f"Bearer {key}"}, json=body)
     _check(resp)
     j = resp.json()
     text = (j.get("choices") or [{}])[0].get("message", {}).get("content") or ""
@@ -279,7 +305,8 @@ async def _openai_like(client, provider, key, model, system, user, temperature, 
         raise _Transient("empty answer")
     usage = j.get("usage", {})
     return LlmResult(data=_parse(text) if json_mode else text, text=text, provider=provider, model=model,
-                     tokens_in=usage.get("prompt_tokens", 0), tokens_out=usage.get("completion_tokens", 0))
+                     tokens_in=usage.get("prompt_tokens", 0), tokens_out=usage.get("completion_tokens", 0),
+                     cost_usd=float(usage.get("cost") or 0.0))
 
 
 def _parse(text: str):

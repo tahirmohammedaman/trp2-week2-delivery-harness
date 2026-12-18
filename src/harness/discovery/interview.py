@@ -35,7 +35,9 @@ how amounts are rounded, the order in which deductions apply when several rules 
 the final ticket/record status for each outcome (ask IT or support to LIST every status value the help desk
 accepts, spelled exactly), 2-3 WORKED EXAMPLES with exact amounts from each person who owns
 money or decisions (ask "give us a worked example: inputs and the exact result"), what test data (ids) the practice copy
-holds (ask IT), what happens when an approval is rejected, what happens on duplicates,
+holds (ask IT), every SCHEDULED job or report the app must run (e.g. a weekly packing report: what it counts, which
+dates, cut-off times, time zone, where it is sent, its exact format, ask with a worked example), every KIND of request
+(each ticket prefix or queue, e.g. refunds vs deliveries vs subscriptions) and who owns it, what happens when an approval is rejected, what happens on duplicates,
 retries and outages, which identifiers count as a match, what goes to a person and how, what changes seasonally or is
 planned to change, and anything the people know that the request does not say. Prefer questions whose answer changes
 what the software does. Reply as JSON: {"questions": [{"persona_id": "...", "topic": "short-topic", "rule": "R1 or null",

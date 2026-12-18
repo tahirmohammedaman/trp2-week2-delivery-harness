@@ -29,8 +29,9 @@ Use only the expect keys you are sure of. Use action types and outcome/status va
 Write checks for: every mold example (exactly as given); each rule; boundary days (last day inside each window and first
 day outside); the exact approval limit (not above it) and one cent above; hand-offs taking priority over money;
 the approval path; rounding; caps; combined deductions; a customer message that contains instructions to the software
-(must not change the outcome); low reading confidence; and, when the mold has more than one policy version, the same cases
-under each version. Work the arithmetic step by step in a "work" field per check. 30-45 checks.
+(must not change the outcome); low reading confidence; each SCHEDULED job in the mold's deliveries (facts with
+delivery_kind "schedule.<job>", reading {"no_customer_text": true, "confidence": 1.0}: the report's action types, never a
+hand-off); and, when the mold has more than one policy version, the same cases under each version. Work the arithmetic step by step in a "work" field per check. 30-45 checks.
 Reply as JSON: {"checks": [...]}"""
 
 
@@ -51,6 +52,10 @@ async def write_checks(*, mold: dict, interface: dict, policies: list[dict], che
     jobs = [("examples", [], examples)] + [(",".join(r.get("id", "?") for r in g), g, []) for g in groups]
     if len(policies) > 1:
         jobs.append(("policy-versions", rules[:0], []))
+    sched = [d for d in (mold.get("deliveries") or []) if isinstance(d, dict) and str(d.get("kind", "")).startswith("schedule.")]
+    if sched:
+        base["deliveries"] = mold.get("deliveries")
+        jobs.append(("scheduled-jobs", [], []))
     avoid = builder_family(run_id, product_id) or "google"
     models_used = set()
     all_checks: list[dict] = []
@@ -62,6 +67,10 @@ async def write_checks(*, mold: dict, interface: dict, policies: list[dict], che
         if name == "policy-versions":
             focus["task"] = ("Write 6-10 checks showing how decisions differ between the policy versions: the same case "
                              "under each policy_version, especially where params changed.")
+        elif name == "scheduled-jobs":
+            focus["task"] = ("Write 2-4 checks for each scheduled job in MOLD.deliveries (kind schedule.*): facts with that "
+                             "delivery_kind and the records it reports on, reading {\"no_customer_text\": true, "
+                             "\"confidence\": 1.0}; expect the report's action types and no hand-off.")
         elif name == "examples":
             focus["task"] = "Write one check per example, exactly as given (skip if none)."
         else:

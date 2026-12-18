@@ -14,23 +14,24 @@ import os
 import time
 from dataclasses import dataclass
 
-from ..kit.runtime.llm import DEFAULT_MODELS, LlmError, LlmResult, available, complete_json
+from ..kit.runtime.llm import LlmError, LlmResult, available, complete_json, models_for
 from ..store import now_ms, store
 
 log = logging.getLogger("router")
 
 ROUTES: dict[str, dict] = {
-    "discover":  {"harness": "harness.discovery", "providers": ["groq", "gemini", "openrouter", "gemini-lite"], "timeout_s": 90},
-    "analyse":   {"harness": "harness.mold", "providers": ["gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 180},
-    "plan":      {"harness": "harness.plan", "providers": ["gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 180},
-    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 240},
+    # tenx* = the cohort's metered key (models per role in .env); skipped when not configured
+    "discover":  {"harness": "harness.discovery", "providers": ["tenx-fast", "groq", "gemini", "openrouter", "gemini-lite"], "timeout_s": 90},
+    "analyse":   {"harness": "harness.mold", "providers": ["tenx", "gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 180},
+    "plan":      {"harness": "harness.plan", "providers": ["tenx", "gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 180},
+    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["tenx", "gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 240},
     # decide.py carries the money arithmetic: no lite model writes it
-    "implement_core": {"harness": "builder-agent (podman sandbox)", "providers": ["gemini-pro", "openrouter"], "timeout_s": 240},
-    "examine":   {"harness": "examiner", "providers": ["groq", "openrouter"], "timeout_s": 120},
-    "audit":     {"harness": "harness.examiner (audit)", "providers": ["groq", "gemini-lite", "openrouter"], "timeout_s": 120},
-    "change":    {"harness": "harness.change", "providers": ["groq", "gemini-lite"], "timeout_s": 30},
+    "implement_core": {"harness": "builder-agent (podman sandbox)", "providers": ["tenx", "gemini-pro", "openrouter"], "timeout_s": 240},
+    "examine":   {"harness": "examiner", "providers": ["tenx-alt", "groq", "openrouter"], "timeout_s": 120},
+    "audit":     {"harness": "harness.examiner (audit)", "providers": ["tenx-alt", "groq", "gemini-lite", "openrouter"], "timeout_s": 120},
+    "change":    {"harness": "harness.change", "providers": ["tenx-fast", "groq", "gemini-lite"], "timeout_s": 30},
     # small search/replace edit to decide.py; latency matters more than size here
-    "change_patch": {"harness": "builder-agent (patch)", "providers": ["groq", "gemini-lite", "gemini", "openrouter"], "timeout_s": 60},
+    "change_patch": {"harness": "builder-agent (patch)", "providers": ["tenx-fast", "groq", "gemini-lite", "gemini", "openrouter"], "timeout_s": 60},
 }
 
 # Free tiers: cost is $0 per call; the ledger still records tokens so cost can be priced later.
@@ -39,9 +40,11 @@ PRICE_PER_MTOK: dict[str, tuple[float, float]] = {}
 
 def family(model: str) -> str:
     m = model.lower()
-    for key, fam in (("gemini", "google"), ("gpt-oss", "openai"), ("gpt", "openai"), ("qwen", "alibaba"),
-                     ("mistral"), ("devstral"), ("codestral"), ("deepseek", "deepseek"),
-                     ("llama", "meta"), ("claude", "anthropic")):
+    for key, fam in (("gemini", "google"), ("gemma", "google"), ("gpt-oss", "openai"), ("gpt", "openai"),
+                     ("o3", "openai"), ("o4", "openai"), ("qwen", "alibaba"),
+                     ("mistral", "mistral"), ("devstral", "mistral"), ("codestral", "mistral"), ("deepseek", "deepseek"),
+                     ("llama", "meta"), ("claude", "anthropic"), ("glm", "zhipu"), ("kimi", "moonshot"),
+                     ("grok", "xai"), ("nemotron", "nvidia")):
         if key in m:
             return fam
     return m.split("/")[0]
@@ -74,7 +77,7 @@ async def call_stage(stage: str, system: str, user: str, *, run_id: str | None, 
         await asyncio.sleep(min(60.0, 10.0 * attempt))
     if res is not None:
         pin, pout = PRICE_PER_MTOK.get(res.provider, (0.0, 0.0))
-        cost = (res.tokens_in * pin + res.tokens_out * pout) / 1e6
+        cost = res.cost_usd or (res.tokens_in * pin + res.tokens_out * pout) / 1e6
         lid = store.ledger(run_id=run_id, product_id=product_id, order_id=order_id, stage=stage.split("_")[0], harness=route["harness"],
                            model=f"{res.provider}/{res.model}", tokens_in=res.tokens_in, tokens_out=res.tokens_out,
                            cost_usd=cost, started_ms=started, ended_ms=now_ms(), outcome="ok",
@@ -90,7 +93,7 @@ async def _try_chain(route, system, user, max_tokens, temperature, json_mode, av
     for provider in route["providers"]:
         if not available(provider):
             continue
-        models = [m for m in DEFAULT_MODELS[provider] if not avoid_family or family(m) != avoid_family]
+        models = [m for m in models_for(provider) if not avoid_family or family(m) != avoid_family]
         if not models:
             continue
         try:

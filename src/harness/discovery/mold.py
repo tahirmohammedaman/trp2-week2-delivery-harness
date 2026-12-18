@@ -16,7 +16,9 @@ Output ONE JSON object with these keys:
 - "product": short slug; "client": name; "summary": what the app does (3 sentences);
 - "timezone": IANA zone the client's dates use (e.g. "America/New_York"); "currency": e.g. "USD"; "amounts": "minor units (cents)";
 - "approval_channel": channel name WITHOUT '#', or null;
-- "deliveries": [{"kind": "ticket.created", "payload": {...field: meaning}, "handling": "..."}] for every delivery kind;
+- "deliveries": [{"kind": "ticket.created", "payload": {...field: meaning}, "handling": "..."}] for every delivery kind,
+   including scheduled jobs the people or the request mention (e.g. "schedule.packing_report" {"job", "week"}: what the
+   report counts, over which dates, in which time zone, where it is sent and in what format);
 - "services": [{"tool": "...", "use": "when and why the app calls it"}] using ONLY tool names from the tool list;
 - "rules": [{"id": "R1", "title": "...", "text": "precise rule, with every number written as {param_name}",
             "sources": ["Q03", "policy"], "notes": "..."}];
@@ -57,7 +59,10 @@ Output ONE JSON object:
    "amount": int, "reason": str}, "on_reject": [actions run if an approver rejects], "status": enum (exact help desk
    values), "rules": [rule ids], "reply": str, "note": str}. `actions` is the COMPLETE ordered list of world effects
    (money, reply, internal note, status): the runtime executes exactly these; when approval.required is true it asks for
-   approval first and runs `actions` only after approval.decided approves, `on_reject` otherwise.
+   approval first and runs `actions` only after approval.decided approves, `on_reject` otherwise. An action may carry
+   "on_error": [actions] run INSTEAD of the rest when the world refuses that step (e.g. a replacement out of stock ->
+   the refund, its reply and status). Scheduled jobs (kind "schedule.*", e.g. a packing report) use the same plan:
+   their actions post or file the report; facts carry "delivery_kind" so decide can branch.
    Each action type maps to exactly one world tool; list the mapping in "action_tools".
 - "action_tools": {"action type": {"tool": "world tool name", "args": {"tool arg": "action.<field>" | "facts.<field>" |
    "plan.<field>" | literal}, "key": "idempotency key recipe from stable ids, e.g. ticket:{ticket_id}:refund:{line_id}"}}.
