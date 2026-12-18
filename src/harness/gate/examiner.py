@@ -35,6 +35,10 @@ hand-off); and, when the mold has more than one policy version, the same cases u
 Reply as JSON: {"checks": [...]}"""
 
 
+def _covered(checks: list[dict]) -> set:
+    return {r for c in checks for r in (c.get("rules") or []) if isinstance(r, str)}
+
+
 def _condense(mold: dict) -> dict:
     keep = ("product_id", "timezone", "amounts", "approval_channel", "rules", "params", "decisions", "examples",
             "statuses", "reply_style", "policy_versions")
@@ -96,6 +100,12 @@ async def write_checks(*, mold: dict, interface: dict, policies: list[dict], che
                 all_checks.append(c)
 
     await asyncio.gather(*(one(*j) for j in jobs))
+    # coverage: every rule must have a check; one more round for the rules no check names yet
+    rule_ids = [r.get("id") for r in rules if isinstance(r, dict) and r.get("id")]
+    missing = [r for r in rules if r.get("id") in set(rule_ids) - _covered(all_checks)]
+    if missing:
+        log.info("examiner: rules with no check yet %s; one more round", [r.get("id") for r in missing])
+        await asyncio.gather(*(one(",".join(r.get("id", "?") for r in g), g, []) for g in _groups(missing)))
     for i, c in enumerate(all_checks):
         c["id"] = f"C{i + 1:03d}"
     valid, dropped = _validate(all_checks, interface.get("facts_schema") or {})
@@ -106,14 +116,18 @@ async def write_checks(*, mold: dict, interface: dict, policies: list[dict], che
         valid = verified
     else:
         log.warning("examiner: only %d checks verified; keeping all %d (disputes recorded)", len(verified), len(valid))
-    out = {"product_id": product_id, "run_id": run_id, "tag": tag, "examiner_models": sorted(models_used),
+    covered = _covered(valid)
+    coverage = {"rules": rule_ids, "covered": [r for r in rule_ids if r in covered],
+                "uncovered": [r for r in rule_ids if r not in covered]}
+    out = {"product_id": product_id, "run_id": run_id, "tag": tag, "coverage": coverage, "examiner_models": sorted(models_used),
            "auditor_models": sorted(audit_models), "builder_family_avoided": avoid, "checks": valid,
            "verified": len(verified), "disputed": len(disputed), "dropped": dropped, "errors": errors}
     d = checks_dir / product_id
     d.mkdir(parents=True, exist_ok=True)
     (d / f"checks-disputed-{tag}.json").write_text(json.dumps(disputed, indent=1))
-    (d / "checks.json").write_text(json.dumps(out, indent=1))
     (d / f"checks-{tag}.json").write_text(json.dumps(out, indent=1))
+    if valid:  # a failed examiner round never replaces the checks the gate already runs
+        (d / "checks.json").write_text(json.dumps(out, indent=1))
     log.info("examiner: %d checks in the gate (%d verified, %d disputed, %d dropped, %d errors)",
              len(valid), len(verified), len(disputed), len(dropped), len(errors))
     if not valid:

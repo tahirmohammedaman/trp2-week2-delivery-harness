@@ -118,7 +118,7 @@ SANDBOX_TEST = ("python -c \"import ast,sys; [ast.parse(open(f).read(), f) for f
                 " && python -m unittest discover -s tests -v 2>&1 | tail -60")
 
 OPTIONAL_FILES = {"tests/test_decide.py"}
-OPTIONAL_TIMEOUT_S = 240.0
+OPTIONAL_TIMEOUT_S = 340.0
 
 FILE_TASKS = {
     "app/decide.py": "Write ONLY app/decide.py (pure decide(facts, reading, policy) -> plan).",

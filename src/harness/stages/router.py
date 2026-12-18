@@ -22,11 +22,11 @@ log = logging.getLogger("router")
 ROUTES: dict[str, dict] = {
     # tenx* = the cohort's metered key (models per role in .env); skipped when not configured
     "discover":  {"harness": "harness.discovery", "providers": ["tenx-fast", "groq", "gemini", "openrouter", "gemini-lite"], "timeout_s": 90},
-    "analyse":   {"harness": "harness.mold", "providers": ["tenx", "gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 180},
-    "plan":      {"harness": "harness.plan", "providers": ["tenx", "gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 180},
-    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["tenx", "gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 240},
+    "analyse":   {"harness": "harness.mold", "providers": ["tenx", "gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 240},
+    "plan":      {"harness": "harness.plan", "providers": ["tenx", "gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 240},
+    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["tenx", "gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 330},
     # decide.py carries the money arithmetic: no lite model writes it
-    "implement_core": {"harness": "builder-agent (podman sandbox)", "providers": ["tenx", "gemini-pro", "openrouter"], "timeout_s": 240},
+    "implement_core": {"harness": "builder-agent (podman sandbox)", "providers": ["tenx", "gemini-pro", "openrouter"], "timeout_s": 330},
     "examine":   {"harness": "examiner", "providers": ["tenx-alt", "groq", "openrouter"], "timeout_s": 120},
     "audit":     {"harness": "harness.examiner (audit)", "providers": ["tenx-alt", "groq", "gemini-lite", "openrouter"], "timeout_s": 120},
     "change":    {"harness": "harness.change", "providers": ["tenx-fast", "groq", "gemini-lite"], "timeout_s": 30},

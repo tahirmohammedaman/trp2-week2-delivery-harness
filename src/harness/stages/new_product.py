@@ -23,7 +23,7 @@ from .common import KIT, probe_samples, observed_samples, product_repo, read_pol
 log = logging.getLogger("new_product")
 MAX_GATE_ROUNDS = int(os.environ.get("HARNESS_GATE_ROUNDS", "3"))
 # wall-clock budget for implement + gate; past it the best candidate seen is released
-BUILD_BUDGET_S = float(os.environ.get("HARNESS_BUILD_BUDGET_S", "1500"))
+BUILD_BUDGET_S = float(os.environ.get("HARNESS_BUILD_BUDGET_S", "1800"))
 
 
 async def run_new_product(pipe, order: dict, world: dict) -> None:
