@@ -104,6 +104,11 @@ async def run_change(pipe, order: dict, world: dict) -> None:
 
     gh = GitHubApp()
     repo_name = repo_name_for(order.get("client_name") or pid, mold.get("product"))
+    if gh.enabled:
+        try:
+            await gh.token()  # loads the App's bot identity: without it the commit author falls back to a generic name
+        except Exception as e:
+            log.warning("GitHub App token failed: %s", e)
     author = gh.author if gh.enabled else ("delivery-harness[bot]", "delivery-harness@users.noreply.github.com")
     issue = {"ref": "no-issue: GitHub App not configured", "number": 0}
     if gh.enabled:
@@ -215,9 +220,19 @@ async def _guard_patch(repo, decide_src, verdict, *, pid, pv, run_id, cur_versio
 
 
 async def _after(gh, repo, repo_name, issue, sha, mold, interface, policies, run_id, pid, order_id, version, evidence):
+    if gh.enabled:
+        # the release commit must reach the product repository: retry, and record the outcome
+        for attempt in range(6):
+            try:
+                await gh.push(repo, repo_name)
+                store.event("release.pushed", run_id, product_id=pid, version=version, commit_sha=sha)
+                break
+            except Exception as e:
+                store.event("release.push_failed", run_id, product_id=pid, version=version, attempt=attempt + 1,
+                            error=str(e)[:300])
+                await asyncio.sleep(5 * 2**attempt)
     try:
         if gh.enabled:
-            await gh.push(repo, repo_name)
             await gh.comment(repo_name, issue["number"], f"Released {version} at `{sha}`.")
         await write_checks(mold=mold, interface=interface, policies=policies, checks_dir=settings.checks_dir,
                            run_id=run_id, product_id=pid, order_id=order_id, tag=f"v{version}")

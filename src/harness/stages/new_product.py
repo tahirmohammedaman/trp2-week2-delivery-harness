@@ -136,8 +136,19 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
     write_json(repo / "release" / "1.0.0.json", {"version": "1.0.0", "gate": verdict, "waived": waived, "run_id": run_id})
     sha = await commit_all(repo, f"Release 1.0.0: app from mold v1 ({impl_issue['ref']}) [run {run_id}]\n\n{note}", author)
     if gh.enabled:
-        await gh.push(repo, repo_name)
-        await gh.comment(repo_name, impl_issue["number"], f"Released 1.0.0 at `{sha}`: {note}")
+        for attempt in range(4):
+            try:
+                await gh.push(repo, repo_name)
+                store.event("release.pushed", run_id, product_id=pid, version="1.0.0", commit_sha=sha)
+                break
+            except Exception as e:  # GitHub down must not stop the release; the commit is pushed again by the change
+                store.event("release.push_failed", run_id, product_id=pid, version="1.0.0", attempt=attempt + 1,
+                            error=str(e)[:300])
+                await asyncio.sleep(3 * 2**attempt)
+        try:
+            await gh.comment(repo_name, impl_issue["number"], f"Released 1.0.0 at `{sha}`: {note}")
+        except Exception as e:
+            log.warning("issue comment failed: %s", e)
 
     # ---- deploy + release ----------------------------------------------------------------------------
     set_state("deploying", "deploy", "starting 1.0.0")

@@ -2,11 +2,15 @@
 
 Every release of every product, written by `scripts/records.py` from `releases/<run>.jsonl` and the
 ledger's release rows. Each commit is in the product repository named in the table; each was made
-by the harness's GitHub App in the Sim Hours run named beside it.
+by the harness's GitHub App in the Sim Hours run named beside it (pushed by the App; change releases
+made before 19 Dec carry the git author name `delivery-harness[bot]` because the change path read the
+App's bot name before loading it, fixed since). `scripts/verify_releases.py` checks every commit below.
 
 ## Halden run 1 (`01a27fbc-5660-7636-b0a6-c394bd42a1c0`)
 
 Product repository: https://github.com/trp-harness-tahir/halden-trail-halden-trail-returns
+
+Note: 1.1.0 (c68addcc) was committed in the run but did not reach the product repository then (the push ran in a background task after the switch); the harness pushed it on 19 Dec 2026 to branch run-01a27fbc (scripts/verify_releases.py finds it).
 
 | product | version | commit | live at (UTC) | order | state |
 |---|---|---|---|---|---|

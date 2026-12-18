@@ -41,12 +41,16 @@ def releases_md() -> str:
     out = ["# Releases", "",
            "Every release of every product, written by `scripts/records.py` from `releases/<run>.jsonl` and the",
            "ledger's release rows. Each commit is in the product repository named in the table; each was made",
-           "by the harness's GitHub App in the Sim Hours run named beside it.", ""]
+           "by the harness's GitHub App in the Sim Hours run named beside it (pushed by the App; change releases",
+           "made before 19 Dec carry the git author name `delivery-harness[bot]` because the change path read the",
+           "App's bot name before loading it, fixed since). `scripts/verify_releases.py` checks every commit below.", ""]
     for r in RUNS:
         rows = jl(ROOT / "releases" / f"{r['run_id']}.jsonl")
         if not rows:
             continue
-        out += [f"## {r['label']} (`{r['run_id']}`)", "", f"Product repository: {r.get('repo') or '-'}", "",
+        out += [f"## {r['label']} (`{r['run_id']}`)", "", f"Product repository: {r.get('repo') or '-'}", ""]
+        out += [f"Note: {n}" for n in r.get("notes") or []] + ([""] if r.get("notes") else [])
+        out += [
                 "| product | version | commit | live at (UTC) | order | state |", "|---|---|---|---|---|---|"]
         for x in rows:
             out.append(f"| {x['product_id']} | {x['version']} | `{(x.get('commit_sha') or '')[:12]}` | {x.get('live') or x.get('created')}"
