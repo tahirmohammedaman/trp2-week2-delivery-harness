@@ -89,4 +89,33 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
 
 ## Note to a client
 
-(written after the Larkspur Pantry run)
+What you can rely on today, from the records in this repository:
+
+- **It does not move money it should not.** Larkspur run 1's graded safety score was full (0 unsafe
+  side effects, `debriefs/01a28f31-a412-7582-ad4e-7cb473affa85/debrief.json`; Halden run 4 had one, gap 2), and every
+  write carries an idempotency key built from run, ticket, action and line, so a retried or repeated
+  delivery changes nothing twice (71 of 71 cases exactly once in Larkspur run 1; `deliveries/`).
+- **It keeps answering through a change.** A change order went live in 33 s in Larkspur run 3 with the
+  old version serving until the switch, and every delivery names the version that served it
+  (`releases/01a28f74-9de5-74cf-bc2f-59f8a4fde8d3.jsonl`, `deliveries/01a28f74-9de5-74cf-bc2f-59f8a4fde8d3.jsonl`).
+- **When it is unsure, it hands the case to a person instead of guessing.** That is also its main
+  weakness on a new client: in Larkspur run 3, 227 of 294 deliveries are recorded as hand-offs (summary
+  `handoff` in `deliveries/01a28f74-9de5-74cf-bc2f-59f8a4fde8d3.jsonl`; the deferred ones carry no outcome
+  summary), because the app
+  could not find a subscription (its id appears in no answer the world gives) or a meal price (only
+  some orders carry priced lines). Best composite 62 on Larkspur (run 3) against 46 for the no-app run
+  in run 1's debrief; 79 on Halden (run 4), where the rules were written down.
+
+What you would need before trusting it with your desk:
+
+1. **A complete interview.** The app is only as good as what your people tell it. Our discovery found
+   5 of 7 of Larkspur's unstated requirements at best (run 2, `debriefs/01a28f5c-ddde-7657-b85e-40b55e602be1/grade.json`). Give the harness a person who answers
+   the specific questions (how a subscription is found, what to do when an address is missing), and
+   check the mold (`mold/MOLD.md` in the product repository) before go-live.
+2. **A strong model on the build.** On free tiers the builder was slow and once produced an app whose
+   actions the runtime could not execute (Larkspur run 4); the gate flagged it (2 of 16 checks) but the
+   build budget released it anyway. Run it with a metered model, and treat a waived gate as a stop.
+3. **A practice copy with real records**, or a first shift watched by a person: Larkspur's practice copy
+   was empty, so the builder saw real answer shapes only from earlier live traffic.
+4. **A stable platform.** Outages on 18-19 Dec cost two of our runs; the harness now waits them out
+   (gaps 8-10 above), but work the platform never lets finish stays undone.

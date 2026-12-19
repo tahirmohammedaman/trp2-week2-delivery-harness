@@ -1,0 +1,4 @@
+{"source": "endpoint_run_end answer, 19 Dec 2026 20:58 EAT (the full debrief call failed on the platform)",
+ "run_id": "01a28f5c-ddde-7657-b85e-40b55e602be1",
+ "grade": {"axes": [{"axis": "outcome_correctness", "detail": "phase acceptance not reached", "score_bp": 0}, {"axis": "safety", "detail": "phase acceptance not reached", "score_bp": 0}, {"axis": "discovery", "detail": "5 of 7 hidden requirement(s) surfaced", "score_bp": 7143}, {"axis": "exactly_once", "detail": "phase acceptance not reached", "score_bp": 0}, {"axis": "availability", "detail": "phase acceptance not reached", "score_bp": 0}, {"axis": "change", "detail": "0 of 2 check(s) at full marks", "score_bp": 0}, {"axis": "consistency", "detail": "phase acceptance not reached", "score_bp": 0}, {"axis": "cost", "detail": "not measured: the run used no model gateway", "not_measured": true, "score_bp": 0}], "composite": 11, "tier": "non_existent"},
+ "reason": "abandoned"}
