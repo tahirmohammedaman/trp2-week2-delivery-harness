@@ -91,8 +91,12 @@ is parked behind `teamchat_request_approval`; only an `approval.decided` event (
 the approval after 20 s) releases it, once per approval id, and an event that arrives before the hold
 is written is kept and reconciled. Scheduled jobs (`schedule.*`) take the same path with a subject
 built from the job and its period. World reads retry 5xx and timeouts with backoff and jitter; work
-that outlives the deadline is answered `deferred` and finished in the background. All versions of a
-product share one state database, so work one version starts the next one finishes.
+that outlives the deadline is answered `deferred` and finished in the background. If the world stops
+answering (an outage), the whole delivery is re-run with backoff for up to 45 minutes: saved decisions
+and keyed writes make a re-run safe. All versions of a product share one state database, so work one
+version starts the next one finishes: on start a version resumes its own unfinished requests (after a
+restart), and it takes over a stopped older version's unfinished ones, claimed with one conditional
+UPDATE so only one version runs each.
 
 ## Deployment and the traffic channel (`src/harness/deploy/`, `src/harness/traffic/`)
 
@@ -102,6 +106,14 @@ process on a free local port with the run's app token, waits for `/health`, then
 answer and a repeat in flight waits for the first. Every answer records `served_by_version` and is
 exported to `deliveries/<run>.jsonl`. Webhooks are deduplicated on webhook id and routed to the live
 version (queued while none is live).
+
+After a harness restart, each open run's live version is started again on its port and traffic points
+at it (`deploy.restored`, `traffic.restore`); the release record is left as it was. The release
+records in `releases/` are built from the event log (first `deploy.healthy`, `traffic.switch`,
+`release.marked` or `release.change_live` for each version), which is append-only; the table in the
+harness database is only the current state. Release commits are pushed by the GitHub App with retries
+(`release.pushed`, `release.push_failed`), and `scripts/verify_releases.py` checks that each one is in
+its product repository.
 
 ## How a change goes live (`src/harness/stages/change.py`)
 
