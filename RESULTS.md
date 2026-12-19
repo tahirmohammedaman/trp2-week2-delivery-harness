@@ -11,7 +11,8 @@
 | Halden run 3 `01a28017` | halden-trail | 74 |  |
 | Halden run 4 `01a28030` | halden-trail | 79 | yes |
 | Larkspur run 1 `01a28f31` | larkspur-pantry | 59 |  |
-| Larkspur run 3 `01a28f74` | larkspur-pantry | - |  |
+| Larkspur run 3 `01a28f74` | larkspur-pantry | 62 |  |
+| Larkspur run 2 `01a28f5c` | larkspur-pantry | 11 |  |
 
 ### Time to release and to change
 
@@ -23,6 +24,7 @@
 | Halden run 4 | 16.4 min | 47 s | 2 |
 | Larkspur run 1 | 40.4 min | - | 3 |
 | Larkspur run 3 | 17.3 min | 33 s | 2 |
+| Larkspur run 2 | - | - | 1 |
 
 ### Cost and time per stage (from ledger/)
 
@@ -71,6 +73,12 @@ Wall time is the sum of the stage's model calls; calls of one stage often run in
 | Larkspur run 3 | examine | 9 | 36.2 min | 41329 | 26685 | $0.1968 |
 | Larkspur run 3 | audit | 4 | 10.9 min | 21489 | 13949 | $0.0475 |
 | Larkspur run 3 | change | 2 | 28 s | 11498 | 6005 | $0.0042 |
+| Larkspur run 2 | discover | 2 | 10 s | 4653 | 7108 | $0.0000 |
+| Larkspur run 2 | analyse | 1 | 133 s | 8318 | 4960 | $0.0000 |
+| Larkspur run 2 | plan | 1 | 126 s | 11632 | 7577 | $0.0000 |
+| Larkspur run 2 | implement | 5 | 25.0 min | 85000 | 62669 | $0.0000 |
+| Larkspur run 2 | examine | 4 | 32 s | 14926 | 13164 | $0.0000 |
+| Larkspur run 2 | audit | 2 | 29 s | 10599 | 3421 | $0.0000 |
 
 ### Per accepted change (from ledger/)
 
