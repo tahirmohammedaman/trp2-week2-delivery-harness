@@ -99,3 +99,10 @@ def test_sibling_source_names_the_rule():
     src = common.sibling_source({"subscription_id": "LKS-3"}, {"LKO-3", "LK-3"})
     assert src and "LKO-3" in src and "O replaced by S" in src
     assert common.sibling_source({"subscription_id": "LKO-3"}, {"LKO-3"}) is None
+
+
+def test_observed_shapes_differ():
+    a = {"order": {"total": 1, "customer": "c"}}
+    b = {"order": {"total": 2, "customer": "d", "lines": [{"item": "x", "price": "1.00"}]}}
+    assert common._shape(a) == common._shape({"order": {"customer": "e", "total": 3}})
+    assert common._shape(a) != common._shape(b)

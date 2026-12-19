@@ -208,7 +208,19 @@ async def probe_samples(w, tools: list[dict], corpus: str, limit_per_tool: int =
     return samples
 
 
-def observed_samples(product_id: str, limit_per_tool: int = 2) -> dict:
+def _shape(x, depth: int = 0) -> str:
+    """Key signature of an answer (nested two levels): two answers of one tool with different shapes are both
+    worth showing (Larkspur: an order with `lines` and prices, and one without)."""
+    if isinstance(x, dict):
+        if depth >= 2:
+            return "{}"
+        return "{" + ",".join(f"{k}:{_shape(v, depth + 1)}" for k, v in sorted(x.items())) + "}"
+    if isinstance(x, list):
+        return "[" + (_shape(x[0], depth + 1) if x else "") + "]"
+    return type(x).__name__
+
+
+def observed_samples(product_id: str, limit_per_tool: int = 3) -> dict:
     """Read answers the real world gave to earlier products of the SAME client (their apps log every
     world call, secrets redacted). Used when the practice copy has no records to probe: it shows the
     builder the true shape of a ticket or an order. Empty for a client never served before."""
@@ -234,8 +246,10 @@ def observed_samples(product_id: str, limit_per_tool: int = 2) -> dict:
             if not tool or "idempotency_key" in args or _is_error(x.get("result")):
                 continue
             got = out.setdefault(tool, [])
-            if len(got) < limit_per_tool:
-                got.append({"args": args, "response": redact(_unwrap(x.get("result"))), "observed": True})
+            response = redact(_unwrap(x.get("result")))
+            shape = _shape(response)
+            if len(got) < limit_per_tool and all(_shape(g["response"]) != shape for g in got):
+                got.append({"args": args, "response": response, "observed": True})
     return {k: v for k, v in out.items() if v}
 
 
