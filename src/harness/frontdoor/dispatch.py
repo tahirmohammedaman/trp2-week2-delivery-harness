@@ -78,7 +78,7 @@ class FrontDoor:
             "name": settings.harness_name,
             "version": settings.harness_version,
             "harnesses": ["harness-stage-loop", "builder-agent-podman"],
-            "models": ["gemini (builder, reader)", "groq (examiner)"],
+            "models": ["claude-opus-5-5 via Claude CLI (planner, builder, reader, change)", "gpt-6.3-astra via Codex CLI (examiner, fallback)"],
         }
 
     async def submit_order(self, args: dict, item: dict) -> tuple[str, dict]:

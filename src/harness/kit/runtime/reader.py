@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 
-from .llm import LlmError, available, complete_json
+from .llm import THINKING, LlmError, available, complete_json
 
 log = logging.getLogger("reader")
 
@@ -28,7 +28,7 @@ SYSTEM = (
 
 
 class Reader:
-    def __init__(self, providers: tuple[str, ...] = ("tenx-fast", "groq", "gemini-lite", "openrouter")):
+    def __init__(self, providers: tuple[str, ...] = ("claude-cli", "codex-cli")):
         self.providers = providers
 
     async def read(self, text: str, *, schema: dict, instructions: str) -> dict:
@@ -38,7 +38,11 @@ class Reader:
             if not available(p):
                 continue
             try:
-                res = await complete_json(p, SYSTEM, user, temperature=0.0, max_tokens=1500, timeout_s=20, total_budget_s=30)
+                tok = THINKING.set("low")  # a fixed-schema reading: fast beats deep here
+                try:
+                    res = await complete_json(p, SYSTEM, user, temperature=0.0, max_tokens=1500, timeout_s=40, total_budget_s=50)
+                finally:
+                    THINKING.reset(tok)
                 if isinstance(res.data, dict):
                     out = dict(res.data)
                     out["_model"] = f"{res.provider}/{res.model}"

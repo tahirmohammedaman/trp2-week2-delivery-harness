@@ -1,8 +1,8 @@
 """Stage routing: which coding harness and model runs each stage, and the ledger row it writes.
 
 The table is data so a routing change is one edit with a reason (RESULTS.md records each).
-Builder-side stages run on Gemini first; the examiner runs on a different model family from
-whichever family built the product, so its checks are a second opinion, not a copy.
+Builder-side stages run on Claude Opus 5.5 first; the examiner runs on a different model family from
+whichever family built the product (gpt-6.3-astra), so its checks are a second opinion, not a copy.
 The change stage runs while live traffic is held, so it goes to the fastest provider first.
 """
 
@@ -20,18 +20,19 @@ from ..store import now_ms, store
 log = logging.getLogger("router")
 
 ROUTES: dict[str, dict] = {
-    # tenx* = the cohort's metered key (models per role in .env); skipped when not configured
-    "discover":  {"harness": "harness.discovery", "providers": ["tenx-fast", "groq", "gemini", "openrouter", "gemini-lite"], "timeout_s": 90},
-    "analyse":   {"harness": "harness.mold", "providers": ["tenx", "gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 240},
-    "plan":      {"harness": "harness.plan", "providers": ["tenx", "gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 240},
-    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["tenx", "gemini-pro", "openrouter", "gemini-lite"], "timeout_s": 330},
-    # decide.py carries the money arithmetic: no lite model writes it
-    "implement_core": {"harness": "builder-agent (podman sandbox)", "providers": ["tenx", "gemini-pro", "openrouter"], "timeout_s": 330},
-    "examine":   {"harness": "examiner", "providers": ["tenx-alt", "groq", "openrouter"], "timeout_s": 120},
-    "audit":     {"harness": "harness.examiner (audit)", "providers": ["tenx-alt", "groq", "gemini-lite", "openrouter"], "timeout_s": 120},
-    "change":    {"harness": "harness.change", "providers": ["tenx-fast", "groq", "gemini-lite"], "timeout_s": 30},
-    # small search/replace edit to decide.py; latency matters more than size here
-    "change_patch": {"harness": "builder-agent (patch)", "providers": ["tenx-fast", "groq", "gemini-lite", "gemini", "openrouter"], "timeout_s": 60},
+    # Owner's rule (20 Dec): Claude Opus 5.5 (claude-cli) and gpt-6.3-astra (codex-cli) only.
+    # Builder-side stages: Opus first, Astra as the fallback. The examiner runs Astra first, a different
+    # family from the Opus builder, so its checks are a second opinion, not a copy (avoid_family enforces it).
+    "discover":  {"harness": "harness.discovery", "providers": ["claude-cli", "codex-cli"], "timeout_s": 180},
+    "analyse":   {"harness": "harness.mold", "providers": ["claude-cli", "codex-cli"], "timeout_s": 420},
+    "plan":      {"harness": "harness.plan", "providers": ["claude-cli", "codex-cli"], "timeout_s": 420},
+    "implement": {"harness": "builder-agent (podman sandbox)", "providers": ["claude-cli", "codex-cli"], "timeout_s": 600},
+    "implement_core": {"harness": "builder-agent (podman sandbox)", "providers": ["claude-cli", "codex-cli"], "timeout_s": 600},
+    "examine":   {"harness": "examiner", "providers": ["codex-cli", "claude-cli"], "timeout_s": 300},
+    "audit":     {"harness": "harness.examiner (audit)", "providers": ["codex-cli", "claude-cli"], "timeout_s": 300},
+    # latency-critical while traffic is held: Opus at low effort
+    "change":    {"harness": "harness.change", "providers": ["claude-cli", "codex-cli"], "timeout_s": 45},
+    "change_patch": {"harness": "builder-agent (patch)", "providers": ["claude-cli", "codex-cli"], "timeout_s": 60},
 }
 
 # Free tiers: cost is $0 per call; the ledger still records tokens so cost can be priced later.
@@ -70,9 +71,13 @@ async def call_stage(stage: str, system: str, user: str, *, run_id: str | None, 
     attempt = 0
     while True:
         attempt += 1
+        n_before = len(errors)
         res = await _try_chain(route, system, user, max_tokens, temperature, json_mode, avoid_family, errors)
         if res is not None or time.time() - t0 > patience:
             break
+        new = errors[n_before:]
+        if new and all("refused" in e for e in new):
+            break  # every provider refused this prompt: retrying the same prompt cannot help
         log.warning("stage %s: no provider answered (attempt %d); retrying the chain", stage, attempt)
         await asyncio.sleep(min(60.0, 10.0 * attempt))
     if res is not None:

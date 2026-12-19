@@ -31,7 +31,7 @@ day outside); the exact approval limit (not above it) and one cent above; hand-o
 the approval path; rounding; caps; combined deductions; a customer message that contains instructions to the software
 (must not change the outcome); low reading confidence; each SCHEDULED job in the mold's deliveries (facts with
 delivery_kind "schedule.<job>", reading {"no_customer_text": true, "confidence": 1.0}: the report's action types, never a
-hand-off); and, when the mold has more than one policy version, the same cases under each version. Work the arithmetic step by step in a "work" field per check. 30-45 checks.
+hand-off); and, when the mold has more than one policy version, the same cases under each version. Give each check a "calc" field: one line with the numbers used (e.g. "2 x 1250 = 2500"). 30-45 checks.
 Reply as JSON: {"checks": [...]}"""
 
 
@@ -138,8 +138,8 @@ async def write_checks(*, mold: dict, interface: dict, policies: list[dict], che
 AUDIT_SYSTEM = """You are an independent AUDITOR. For each CASE apply the client's rules (MOLD, POLICIES) to its facts
 and reading and compute the result yourself. Apply EVERY rule that touches the result (fees, deductions, caps, rounding
 half up to integer minor units, approval limits, hand-offs to a person, identification). Use the enum values of the
-INTERFACE plan_schema. Write "work" (real arithmetic) BEFORE the result fields.
-Reply as compact JSON: {"results": [{"id": "...", "work": "...", "outcome": "...", "status": "...",
+INTERFACE plan_schema. Put a one-line "calc" with the numbers used (e.g. "2 x 1250 = 2500") first in each result.
+Reply as compact JSON: {"results": [{"id": "...", "calc": "...", "outcome": "...", "status": "...",
  "approval_required": true|false, "approval_amount": int, "money": {"<action type>": total minor units}}]}"""
 
 
@@ -221,13 +221,13 @@ def _groups(rules: list[dict], size: int = 2) -> list[list[dict]]:
 SYSTEM_SHORT = """You are the EXAMINER of a software factory. From the client's MOLD and the app's INTERFACE you write holdout
 checks for the FOCUS rules: concrete inputs and the expected result, computed by YOU from the rules (no code exists for you).
 Each check: {"rules": ["R1"], "title": "...", "policy_version": "1",
- "work": "<YOUR arithmetic with real numbers, e.g. paid 18000 - label 800 = 17200; 17200 <= 25000 so no approval>",
+ "calc": "<one line with the numbers used, e.g. paid 18000 - label 800 = 17200; 17200 <= 25000 so no approval>",
  "facts": {EVERY facts_schema required field, realistic, dates ISO, amounts integer minor units},
  "reading": {reading_schema fields; confidence 0.9},
  "expect": {only keys you are sure of: "outcome", "status", "approval_required", "approval_amount",
             "money": {"<action type>": total minor units}, "action_types_include": [], "action_types_exclude": []}}
 In EVERY check apply ALL rules that touch the result, not only the focus rule: fees, deductions, caps, rounding, approval
-limits and hand-offs (e.g. a refund check must still deduct a label fee if the mold says so). Write "work" BEFORE "expect"
+limits and hand-offs (e.g. a refund check must still deduct a label fee if the mold says so). Write "calc" BEFORE "expect"
 and make expect follow from it. Use the exact enum values of the INTERFACE plan_schema. Include the last day inside each
 window and the first day outside, and exact limits. Reply as compact JSON: {"checks": [...]}"""
 

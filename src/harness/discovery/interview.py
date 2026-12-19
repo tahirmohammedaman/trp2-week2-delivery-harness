@@ -39,6 +39,9 @@ money or decisions (ask "give us a worked example: inputs and the exact result")
 holds (ask IT), every SCHEDULED job or report the app must run (e.g. a weekly packing report: what it counts, which
 dates, cut-off times, time zone, where it is sent, its exact format, ask with a worked example), every KIND of request
 (each ticket prefix or queue, e.g. refunds vs deliveries vs subscriptions) and who owns it, what happens when an approval is rejected, what happens on duplicates,
+ask EVERY person, separately, two questions: "Which requests need your approval before money moves or anything
+changes, and above what amount?" and "Which customers or accounts are special (business, office, VIP) and who owns
+them?", plus "Which channel do approvals go to?",
 retries and outages, which identifiers count as a match, what goes to a person and how, what changes seasonally or is
 planned to change, and anything the people know that the request does not say. Prefer questions whose answer changes
 what the software does. Reply as JSON: {"questions": [{"persona_id": "...", "topic": "short-topic", "rule": "R1 or null",

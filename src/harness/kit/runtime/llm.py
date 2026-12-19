@@ -1,4 +1,7 @@
-"""Model calls over plain HTTP, JSON out. Free tiers: Gemini, Groq, Mistral, Cerebras, OpenRouter.
+"""Model calls, JSON out. Two CLI providers (preferred): claude-cli runs Claude Opus 5.5 through the
+Claude Code CLI and codex-cli runs gpt-6.3-astra through the Codex CLI. Both are plain prompt-in,
+text-out calls in an empty folder with no tools, so the model sees only the prompt.
+HTTP providers (fallback, off by default in routing): Gemini, Groq, Mistral, Cerebras, OpenRouter.
 
 Keys rotate: PROVIDER_API_KEY_1, _2, ... A quota error parks that key for its retry delay; a
 503 ("high demand") parks that MODEL for a minute; a request too large for a provider's
@@ -14,6 +17,8 @@ import json
 import logging
 import os
 import re
+import shutil
+import tempfile
 import time
 from dataclasses import dataclass, field
 
@@ -27,6 +32,8 @@ def _models(env: str, default: str) -> list[str]:
 
 
 DEFAULT_MODELS = {
+    "claude-cli": _models("HARNESS_CLAUDE_MODELS", "claude-opus-5-5"),
+    "codex-cli": _models("HARNESS_CODEX_MODELS", "gpt-6.3-astra"),
     "gemini": _models("HARNESS_GEMINI_MODELS", "gemini-3.5-flash,gemini-flash-latest,gemini-3.5-flash-lite,gemini-3.8-flash"),
     "gemini-pro": _models("HARNESS_GEMINI_PRO_MODELS", "gemini-3.5-flash,gemini-flash-latest,gemini-3.8-flash,gemini-3.5-flash-lite"),
     "gemini-lite": _models("HARNESS_GEMINI_LITE_MODELS", "gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3.1-flash-lite"),
@@ -81,7 +88,20 @@ def env_keys(prefix: str) -> list[str]:
     return out
 
 
+CLI_PROVIDERS = ("claude-cli", "codex-cli")
+
+
+def _cli_bin(provider: str) -> str | None:
+    env = _env()
+    if provider == "claude-cli":
+        return env.get("HARNESS_CLAUDE_BIN") or shutil.which("claude")
+    return env.get("HARNESS_CODEX_BIN") or shutil.which("codex")
+
+
 def available(provider: str) -> bool:
+    if provider in CLI_PROVIDERS:
+        b = _cli_bin(provider)
+        return bool(b and os.path.exists(b)) and _env().get("HARNESS_DISABLE_CLI") != "1"
     if provider.startswith("tenx") and not models_for(provider):
         return False
     return bool(env_keys(ENV_PREFIX[provider]))
@@ -163,6 +183,9 @@ async def complete_json(provider: str, system: str, user: str, *, temperature: f
                         timeout_s: float = 90.0, json_mode: bool = True, models: list[str] | None = None,
                         total_budget_s: float | None = None) -> LlmResult:
     """One provider: rotate its models and keys until one answers, within total_budget_s."""
+    if provider in CLI_PROVIDERS:
+        return await _cli_complete(provider, system, user, timeout_s=timeout_s, json_mode=json_mode,
+                                   models=models or models_for(provider), total_budget_s=total_budget_s)
     keys = env_keys(ENV_PREFIX[provider])
     if not keys:
         raise LlmError(f"no keys for {provider}")
@@ -327,3 +350,114 @@ def _parse(text: str):
             except json.JSONDecodeError:
                 pass
         raise _Transient("model did not return JSON")
+
+
+# ---- CLI providers ---------------------------------------------------------------------------------
+_CLI_SEM: dict[str, asyncio.Semaphore] = {}
+JSON_ONLY = "\n\nReply with the answer only. When JSON is asked for, reply with one JSON value and nothing else."
+
+
+def _sem(provider: str) -> asyncio.Semaphore:
+    if provider not in _CLI_SEM:
+        n = int(_env().get("HARNESS_CLI_PARALLEL", "6" if provider == "claude-cli" else "3"))
+        _CLI_SEM[provider] = asyncio.Semaphore(n)
+    return _CLI_SEM[provider]
+
+
+async def _run(cmd: list[str], stdin: str, cwd: str, timeout_s: float) -> tuple[int, str, str]:
+    proc = await asyncio.create_subprocess_exec(*cmd, cwd=cwd, stdin=asyncio.subprocess.PIPE,
+                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(stdin.encode()), timeout=timeout_s)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise _Transient(f"timed out after {timeout_s:.0f}s")
+    return proc.returncode, out.decode(errors="replace"), err.decode(errors="replace")
+
+
+async def _cli_once(provider: str, model: str, system: str, user: str, timeout_s: float, json_mode: bool) -> LlmResult:
+    binary = _cli_bin(provider)
+    effort = THINKING.get()  # "low" on latency-critical paths
+    with tempfile.TemporaryDirectory(prefix="llm-cli-") as d:
+        t0 = time.time()
+        if provider == "claude-cli":
+            sp = os.path.join(d, "system.txt")
+            with open(sp, "w") as f:
+                f.write(system + (JSON_ONLY if json_mode else ""))
+            cmd = [binary, "-p", "--model", model, "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+                   "--no-session-persistence", "--output-format", "json", "--system-prompt-file", sp]
+            if effort in ("low", "medium", "high"):
+                cmd += ["--effort", effort]
+            code, out, err = await _run(cmd, user, d, timeout_s)
+            try:
+                j = json.loads(out.strip().splitlines()[-1])
+            except (json.JSONDecodeError, IndexError):
+                raise _Transient(f"claude exit {code}: {(err or out)[-200:]}")
+            if j.get("is_error") or code:
+                msg = str(j.get("result") or j.get("subtype") or err)[-200:]
+                if "safeguards" in msg or "refus" in msg.lower():
+                    # a policy refusal repeats for the same prompt: fail at once so the chain moves on
+                    raise LlmError(f"claude-cli refused: {msg[:160]}")
+                if "limit" in msg.lower() or "usage" in msg.lower():
+                    raise _Quota(msg, 300)
+                raise _Transient(f"claude: {msg}")
+            text = j.get("result") or ""
+            u = j.get("usage") or {}
+            tin = int(u.get("input_tokens", 0)) + int(u.get("cache_read_input_tokens", 0)) + int(u.get("cache_creation_input_tokens", 0))
+            tout = int(u.get("output_tokens", 0))
+            cost = float(j.get("total_cost_usd") or 0.0)
+        else:
+            op = os.path.join(d, "answer.txt")
+            work = os.path.join(d, "work")
+            os.mkdir(work)
+            prompt = ("You are answering one request as a plain text model. Do not run commands or read files; "
+                      "everything you need is below.\n\n=== INSTRUCTIONS ===\n" + system + (JSON_ONLY if json_mode else "")
+                      + "\n\n=== REQUEST ===\n" + user)
+            cmd = [binary, "exec", "--ignore-user-config", "-m", model, "-c",
+                   f'model_reasoning_effort="{effort or "high"}"', "-s", "read-only", "--skip-git-repo-check",
+                   "--ephemeral", "-C", work, "-o", op, "-"]
+            code, out, err = await _run(cmd, prompt, d, timeout_s)
+            text = open(op).read() if os.path.exists(op) else ""
+            if code or not text.strip():
+                msg = (err or out)[-300:]
+                if "usage limit" in msg.lower() or "rate limit" in msg.lower():
+                    raise _Quota(msg, 300)
+                raise _Transient(f"codex exit {code}: {msg}")
+            m = re.search(r"tokens used\s*\n?\s*([\d,]+)", out + err)
+            tin, tout, cost = 0, int(m.group(1).replace(",", "")) if m else 0, 0.0
+        if not text.strip():
+            raise _Transient("empty answer")
+        res = LlmResult(data=_parse(text) if json_mode else text, text=text, provider=provider, model=model,
+                        tokens_in=tin, tokens_out=tout, cost_usd=cost)
+        res.seconds = time.time() - t0
+        return res
+
+
+async def _cli_complete(provider: str, system: str, user: str, *, timeout_s: float, json_mode: bool,
+                        models: list[str], total_budget_s: float | None) -> LlmResult:
+    if not available(provider):
+        raise LlmError(f"{provider}: CLI not available")
+    deadline = time.time() + (total_budget_s or max(timeout_s * 2.5, 120))
+    errors: list[str] = []
+    attempt = 0
+    while time.time() < deadline and attempt < 3:
+        attempt += 1
+        for model in models:
+            left = deadline - time.time()
+            if left <= 5:
+                break
+            try:
+                async with _sem(provider):
+                    res = await _cli_once(provider, model, system, user, min(timeout_s, left), json_mode)
+                log.info("llm %s/%s ok %.1fs in=%d out=%d", provider, model, res.seconds, res.tokens_in, res.tokens_out)
+                return res
+            except _Quota as e:
+                errors.append(f"{model}: quota {str(e)[:120]}")
+                log.warning("llm %s/%s: usage limit: %s", provider, model, str(e)[:160])
+                raise LlmError(f"{provider}: {errors[-1]}")
+            except (_Transient, OSError) as e:
+                errors.append(f"{model}: {str(e)[:160]}")
+                log.info("llm %s/%s failed: %s", provider, model, errors[-1])
+    raise LlmError(f"{provider}: no answer: {errors[-4:]}")
+

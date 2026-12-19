@@ -33,9 +33,11 @@ plans and action mappings. Missing practice samples can come from the client's e
 or read-only probes using related IDs. The builder writes the gatherer, decision function and
 tests while an examiner generates checks from the mold and interface.
 
-`stages/router.py` prefers the metered route for planning and implementation, a fast route
-for short questions and time-sensitive changes, and a separate examiner route for a second
-opinion. Free providers cover unavailable routes. The ledger records stage results, tokens,
+`stages/router.py` sends planning, building, changes and product readings to Claude Opus 5.5
+(Claude Code CLI) and the examiner to gpt-6.3-astra (Codex CLI), a different model family, for a
+second opinion; each falls back to the other. Both run as prompt-only calls in an empty folder,
+so the builder isolation from the checks repository is unchanged. Earlier runs used free and
+metered HTTP providers (RESULTS.md). The ledger records stage results, tokens,
 elapsed time and reported cost. README.md lists model defaults and RESULTS.md compares runs.
 
 ## Checks and release

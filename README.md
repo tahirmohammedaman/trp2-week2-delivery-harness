@@ -63,40 +63,35 @@ Each product's own repository is created by the harness's GitHub App in the orga
 
 ## Coding harnesses and models registered
 
-The harness tries provider routes from left to right and skips providers without keys.
-See `ROUTES` in `src/harness/stages/router.py` and the reader in `src/harness/kit/runtime/reader.py`.
+The harness tries provider routes from left to right. Since 20 Dec every route uses two models
+only: Claude Opus 5.5 through the Claude Code CLI (`claude-cli`) and gpt-6.3-astra through the
+Codex CLI (`codex-cli`). Each call is a plain prompt-in, text-out run in an empty temporary
+folder: Claude with no tools, Codex with a read-only sandbox, and both told to answer from the
+prompt alone. Neither CLI is given the product repository or the checks repository.
+See `ROUTES` in `src/harness/stages/router.py`, the reader in `src/harness/kit/runtime/reader.py`
+and `_cli_once` in `src/harness/kit/runtime/llm.py`.
 
 | Stage | Harness | Provider routes in order |
 |---|---|---|
-| discover | `harness.discovery` | tenx-fast, groq, gemini, openrouter, gemini-lite |
-| analyse | `harness.mold` | tenx, gemini-pro, openrouter, gemini-lite |
-| plan | `harness.plan` | tenx, gemini-pro, openrouter, gemini-lite |
-| implement | builder agent with Podman tests | tenx, gemini-pro, openrouter, gemini-lite |
-| implement_core (decision code) | builder agent with Podman tests | tenx, gemini-pro, openrouter |
-| examine | examiner | tenx-alt, groq, openrouter |
-| audit | `harness.examiner` | tenx-alt, groq, gemini-lite, openrouter |
-| change | `harness.change` | tenx-fast, groq, gemini-lite |
-| change_patch | builder agent | tenx-fast, groq, gemini-lite, gemini, openrouter |
-| product reader | runtime reader | tenx-fast, groq, gemini-lite, openrouter |
+| discover | `harness.discovery` | claude-cli, codex-cli |
+| analyse | `harness.mold` | claude-cli, codex-cli |
+| plan | `harness.plan` | claude-cli, codex-cli |
+| implement | builder agent with Podman tests | claude-cli, codex-cli |
+| implement_core (decision code) | builder agent with Podman tests | claude-cli, codex-cli |
+| examine | examiner (different family from the builder) | codex-cli, claude-cli |
+| audit | `harness.examiner` | codex-cli, claude-cli |
+| change | `harness.change` (Opus at low effort) | claude-cli, codex-cli |
+| change_patch | builder agent | claude-cli, codex-cli |
+| product reader | runtime reader (Opus at low effort) | claude-cli, codex-cli |
 
-Default model IDs come from `DEFAULT_MODELS` in `src/harness/kit/runtime/llm.py`. Override them
-with comma-separated lists such as `HARNESS_TENX_FAST_MODELS` and `HARNESS_GEMINI_PRO_MODELS`.
+| Route | Model | Binary (set in `.env`) |
+|---|---|---|
+| claude-cli | claude-opus-5-5 (`HARNESS_CLAUDE_MODELS`) | `HARNESS_CLAUDE_BIN`, else `claude` on PATH |
+| codex-cli | gpt-6.3-astra (`HARNESS_CODEX_MODELS`) | `HARNESS_CODEX_BIN`, else `codex` on PATH |
 
-| Route | Registered defaults in order |
-|---|---|
-| tenx | anthropic/claude-sonnet-5.5, openai/gpt-6.1-sol |
-| tenx-fast | anthropic/claude-haiku-5.5, deepseek/deepseek-v4.1-flash |
-| tenx-alt | openai/gpt-6.1-sol, deepseek/deepseek-v4-pro |
-| groq | openai/gpt-oss-120b, qwen/qwen3.8-27b |
-| gemini | gemini-3.5-flash, gemini-flash-latest, gemini-3.5-flash-lite, gemini-3.8-flash |
-| gemini-pro | gemini-3.5-flash, gemini-flash-latest, gemini-3.8-flash, gemini-3.5-flash-lite |
-| gemini-lite | gemini-3.5-flash-lite, gemini-flash-lite-latest, gemini-3.1-flash-lite |
-| openrouter | openrouter/free, z-ai/glm-5.3:free, nvidia/nemotron-3-ultra-550b-a55b:free, nvidia/nemotron-3.5-super-vl:free |
-| mistral (unused) | devstral-medium-latest, mistral-medium-latest, codestral-latest, mistral-small-latest |
-| cerebras (unused) | gpt-oss-120b, qwen-3-235b-a22b-instruct-2507 |
-
-The tenx routes share the cohort's metered key. Even the core route can reach Flash Lite
-through gemini-pro. Stage results are in `ledger/` and product reader usage is in `readings/`.
+The HTTP providers used in earlier runs (tenx, Gemini, Groq, OpenRouter, Mistral, Cerebras) are
+still in `llm.py` but are no longer on any route; RESULTS.md shows which runs used them.
+Stage results are in `ledger/` and product reader usage is in `readings/`.
 
 ## Credits and what is mine
 
