@@ -213,3 +213,24 @@ def _async_return(v):
     async def f(ctx, d):
         return v
     return f
+
+
+def test_world_timeout_is_not_a_refusal(glue):
+    """An outage (no answer) must not trigger the on_error fallback: the delivery is re-run later, and the
+    replacement is tried again rather than refunded."""
+    g = glue(18000)
+    from runtime.mcp_http import McpTransportError  # after the fixture: the copy glue imports
+    g.ACTION_TOOLS["replacement"] = {"tool": "payments_replacement", "args": {"line_id": "action.line_id"},
+                                     "key": "ticket:{ticket_id}:replacement:{line_id}"}
+    g._decide = lambda facts, reading, policy: {"outcome": "replacement", "actions": [
+        {"type": "replacement", "line_id": "L1", "on_error": [
+            {"type": "payments_refund", "order_id": "HT-1", "line_id": "L1", "amount": 5000}]}]}
+
+    class DownCtx(FakeCtx):
+        async def act(self, tool, args, key):
+            self.calls.append((tool, args, key))
+            raise McpTransportError("ReadTimeout")
+    ctx = DownCtx()
+    with pytest.raises(McpTransportError):
+        asyncio.run(g.handle_delivery(ctx, DELIVERY))
+    assert [c[0] for c in ctx.calls] == ["payments_replacement"]

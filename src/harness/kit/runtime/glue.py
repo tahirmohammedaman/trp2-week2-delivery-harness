@@ -191,8 +191,8 @@ async def _execute(ctx, actions: list, *, facts: dict, plan: dict, subject: str,
         try:
             res = await ctx.act(spec["tool"], args, key=key)
         except Exception as e:  # a definite refusal (McpError): only a plan fallback may continue the case
-            if not (isinstance(a.get("on_error"), list) and a["on_error"]):
-                raise
+            if not (isinstance(a.get("on_error"), list) and a["on_error"]) or _no_answer(e):
+                raise  # the world did not answer (timeout, 5xx): not a refusal; the delivery is re-run later
             res = {"error": getattr(e, "code", None) or type(e).__name__, "message": str(e)[:300]}
         ok = not failed(res)
         done.append({"type": a["type"], "tool": spec["tool"], "key": key, "ok": ok})
@@ -207,6 +207,12 @@ async def _execute(ctx, actions: list, *, facts: dict, plan: dict, subject: str,
                                        phase=f"{phase}-onerr{idx}", depth=depth + 1, money_seen=money_seen)
                 break
     return done
+
+
+def _no_answer(e: BaseException) -> bool:
+    from .context import _retryable
+    from .mcp_http import McpError, McpTransportError
+    return isinstance(e, McpTransportError) or (isinstance(e, McpError) and _retryable(e))
 
 
 def failed(res) -> bool:

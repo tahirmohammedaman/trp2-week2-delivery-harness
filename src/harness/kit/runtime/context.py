@@ -63,7 +63,7 @@ class Ctx:
             # a definite refusal (e.g. exceeds_remaining): record it, do not retry blindly
             self.store.x("INSERT OR REPLACE INTO effects(key, tool, args, result, error, at_ms, version) VALUES (?,?,?,?,?,?,?)",
                          (full_key, tool, json.dumps(a), None, f"{e.code}: {e.message}", now_ms(), self.version))
-            if tool.endswith("set_status"):
+            if tool.endswith("set_status") and not _retryable(e):
                 # a refused status value must not abort the money, reply and note actions of the same case
                 self.store.log(self.version, "status.refused", tool=tool, args=_safe(a), error=f"{e.code}: {e.message}")
                 return {"error": e.code, "message": e.message, "ignored": True}
