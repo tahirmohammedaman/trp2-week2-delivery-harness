@@ -21,6 +21,13 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
 | 9 | Only an approval decision releases held money; the policy is chosen by when the ticket was opened. | `src/harness/kit/runtime/glue.py`, `context.py` (`policy_at`), `server.py` (`resolve_approval`) |
 | 10 | A change goes live without stopping traffic: tickets opened after the change are held for the new version, earlier ones keep flowing, the old version drains. | `src/harness/traffic/router.py` (`begin_change`), `src/harness/stages/change.py`; `events/<run>.jsonl` (`traffic.change_gate`, `traffic.switch`, `traffic.change_live`); `deliveries/<run>.jsonl` (`held_ms`) |
 | 11 | Planted bugs: a record shows which checks catch which bug. | checks repo `*/planted-bugs/*.md` and `.json`; `scripts/plant_bugs.py` |
+| 12 | A world request defaults to 30 seconds, including initialization. | `tests/test_world.py::test_attempt_timeout_includes_initialize`, `tests/test_world.py::test_backoff_and_retry_after` |
+| 13 | Temporary failures back off and honor a longer `Retry-After` in seconds or as an HTTP date. | `tests/test_world.py::test_backoff_and_retry_after`, `tests/test_world.py::test_runtime_retries_then_stops` |
+| 14 | A closed run stops world access for that run across restarts. The shared relay stays available. | `tests/test_world.py::test_stop_survives_restart_and_is_scoped_to_token_or_run`, `tests/test_world.py::test_closed_run_reply_leaves_shared_relay_available` |
+| 15 | A dead world token stops retries for that credential. Relay pollers wait and retry after a 401. | `tests/test_world.py::test_stop_survives_restart_and_is_scoped_to_token_or_run`, `tests/test_world.py::test_relay_waits_for_retry_after_and_keeps_polling_after_401` |
+| 16 | A restart restores the gate and starts the queued change while skipping a build already underway and an expired run. | `tests/test_recovery.py::test_restart_replays_missing_handoff_after_change_gate` |
+| 17 | The router retries a failed handoff and preserves the first answer. | `tests/test_recovery.py::test_failed_local_handoff_is_retried_and_first_answer_is_stable` |
+| 18 | A deferred ticket can finish after an outage and restart with one refund. | `tests/test_glue.py::test_deferred_delivery_finishes_ticket_once_after_outage_and_restart`, `tests/test_glue.py::test_deadline_does_not_cancel_background_ticket_update` |
 
 ## Known gaps
 
@@ -34,7 +41,8 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
    unsafe money move); TK-115 a replacement out of stock was not followed by the refund. The second
    is fixed in the runtime (`on_error`, `5125028`); the first depends on the generated `decide.py`.
 3. **Discovery varies run to run** (Halden 10 to 13 of 17 found), because the question planner is a model.
-4. **A harness restart mid-build does not resume the build**; only live versions are restored.
+4. **A harness restart mid-build does not resume the build.** Recovery covers live versions and
+   accepted orders that have yet to start. A change interrupted mid-stage can leave the old policy live.
 5. **Release rows rewritten by restarts**: when the harness restarted, it started each run's live
    app again and re-registered it, which overwrote that release's row in the harness database (order
    id, created and live times, state). This hit the change releases of Halden runs 1-4 (restarts on
@@ -52,10 +60,10 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
    loaded first, pushes retry and log `release.pushed` / `release.push_failed`.
 8. **World outages**: when Sim Hours stops answering (18-19 Dec: 502s, then timeouts on the run's
    world), a product's deliveries cannot read or act. The product answers `deferred`, keeps re-running
-   the work for up to 45 min (safe, because decisions are saved and writes are keyed), and resumes
-   unfinished work after a restart; a timeout is never taken for a refusal (no fallback refund). A
-   new-product order whose world stops answering waits and starts again for up to 45 min (the 19 Dec
-   contract check 01a28ba0 failed in discovery before this). Work the world never lets finish stays undone.
+   the work for up to 45 min, then revisits unfinished requests periodically and on restart. A
+   timeout never triggers a fallback refund. A new-product order whose world stops answering waits
+   and starts again for up to 45 min (the 19 Dec contract check 01a28ba0 failed in discovery before this).
+   Work the world never lets finish stays undone.
    `scripts/probe_world.py` tells whether the world answers before a graded run is spent.
 
 ## Note to a client

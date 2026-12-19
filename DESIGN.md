@@ -90,13 +90,35 @@ world refuses that step (a replacement out of stock -> the refund). Money above 
 is parked behind `teamchat_request_approval`; only an `approval.decided` event (webhook, or a poll of
 the approval after 20 s) releases it, once per approval id, and an event that arrives before the hold
 is written is kept and reconciled. Scheduled jobs (`schedule.*`) take the same path with a subject
-built from the job and its period. World reads retry 5xx and timeouts with backoff and jitter; work
-that outlives the deadline is answered `deferred` and finished in the background. If the world stops
-answering (an outage), the whole delivery is re-run with backoff for up to 45 minutes: saved decisions
-and keyed writes make a re-run safe. All versions of a product share one state database, so work one
-version starts the next one finishes: on start a version resumes its own unfinished requests (after a
-restart), and it takes over a stopped older version's unfinished ones, claimed with one conditional
-UPDATE so only one version runs each.
+built from the job and its period. All versions of a product share one state database. After the old
+version drains, a conditional update lets one version claim each unfinished request.
+
+## Operating through platform incidents
+
+Paths here are relative to `src/harness/`. Each world request has a 30-second limit by default,
+including session setup and reading the response. Both `world/mcp_http.py` and
+`kit/runtime/mcp_http.py` retry temporary failures with jittered exponential backoff. The base
+delay doubles from 1 to 30 seconds. A longer `Retry-After` takes precedence, in seconds or as an
+HTTP date. The 130-second client in `traffic/router.py` talks to the local app.
+
+A closure notification or error stops world calls for that run. A rejected or expired world token
+stops calls using that token. The harness and product share these markers across restarts
+(`world/client.py`, `traffic/router.py`). Without a signal, they rely on the supplied expiry time.
+The shared relay stays available for other runs. After a relay 401, `frontdoor/relay.py` waits
+30 seconds and polls again.
+
+`frontdoor/dispatch.py` saves an order before scheduling its build. On restart, `pipeline.py`
+reinstates queued change gates, restores live apps and starts accepted orders that have yet to enter
+a stage, provided access is still valid. An interrupted interview, build or change cannot resume
+mid-stage. The previous policy can remain live. During an outage, `orders.py` can restart the
+whole new-product pipeline even if only `mark_build_complete` failed.
+
+`traffic/router.py` retries deliveries the local app never acknowledged. Once the app accepts one,
+`kit/runtime/server.py` can answer `deferred` at the deadline and keep working. After 45 minutes
+of active retries, it revisits unfinished work after a five-minute wait or on restart. Saved
+decisions and keyed writes let it finish a ticket without repeating a refund. A deliberate approval
+hold follows the approval path. Completion needs a running app, valid access and a working handler.
+Existing releases keep the runtime they shipped with.
 
 ## Deployment and the traffic channel (`src/harness/deploy/`, `src/harness/traffic/`)
 
