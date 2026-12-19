@@ -53,3 +53,33 @@ def test_answers_are_recorded(db):
     w = world([{"answer": f"a{i}"} for i in range(5)])
     rows = asyncio.run(interview._ask_all(w, "run-1", "order-1", QS, start=1))
     assert sorted(r["answer"] for r in rows) == [f"a{i}" for i in range(5)]
+
+
+# ---- tool capture: an outage must stop the build, never leave the builder with no tools -----------------
+from harness.world import client as world_client  # noqa: E402
+
+
+def _world(tmp_path, monkeypatch, factory_side, app_side):
+    monkeypatch.setattr(settings, "var_dir", tmp_path)
+    w = world_client.World("run-1", {"mcp_url": "https://example.test/mcp", "factory_token": "f", "app_token": "a"})
+    w.factory.list_tools = AsyncMock(side_effect=factory_side)
+    w.app.list_tools = AsyncMock(side_effect=app_side)
+    return w
+
+
+def test_capture_tools_outage_raises(tmp_path, monkeypatch):
+    w = _world(tmp_path, monkeypatch, McpTransportError("HTTP 500", status=500), [[{"name": "x"}]])
+    with pytest.raises(McpTransportError):
+        asyncio.run(w.capture_tools())
+
+
+def test_capture_tools_app_refusal_is_kept(tmp_path, monkeypatch):
+    w = _world(tmp_path, monkeypatch, [[{"name": "view"}]], McpError("forbidden", "not yet"))
+    out = asyncio.run(w.capture_tools())
+    assert out["factory"] == [{"name": "view"}] and "error" in out["app"]
+
+
+def test_capture_tools_empty_factory_list_raises(tmp_path, monkeypatch):
+    w = _world(tmp_path, monkeypatch, [[]], [[{"name": "x"}]])
+    with pytest.raises(McpTransportError):
+        asyncio.run(w.capture_tools())

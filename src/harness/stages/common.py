@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from ..config import redact, settings
-from ..world.mcp_http import McpStopped
+from ..world.mcp_http import McpStopped, retryable
 
 log = logging.getLogger("stages")
 
@@ -204,7 +204,9 @@ async def read_policies(w, tools: list[dict]) -> str:
         lst = await w.factory.call_retry("policy_list", {})
     except McpStopped:
         raise
-    except Exception:
+    except Exception as e:
+        if retryable(e):
+            raise  # outage: the order waits and reads the policies again
         return ""
     text = [json.dumps(lst, default=str)[:3000]]
     if "policy_read" in names:
@@ -217,6 +219,8 @@ async def read_policies(w, tools: list[dict]) -> str:
                 text.append(json.dumps(res, default=str)[:12000])
             except McpStopped:
                 raise
-            except Exception:
+            except Exception as e:
+                if retryable(e):
+                    raise
                 continue
     return "\n\n".join(text)

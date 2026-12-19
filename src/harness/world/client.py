@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from ..config import redact, settings
-from .mcp_http import Access, McpHttpClient, McpStopped
+from .mcp_http import Access, McpHttpClient, McpStopped, McpTransportError, retryable
 
 
 def run_dir(run_id: str) -> Path:
@@ -52,7 +52,11 @@ class World:
             except McpStopped:
                 raise
             except Exception as e:  # app token may be refused before the shift
+                if retryable(e):
+                    raise  # an outage, not a refusal: the order waits and starts again; never build blind
                 out[name] = {"error": str(e)}
+        if not (isinstance(out.get("factory"), list) and out["factory"]):
+            raise McpTransportError("world listed no factory tools")
         (run_dir(self.run_id) / "tools.json").write_text(json.dumps(redact(out), indent=1))
         return out
 
