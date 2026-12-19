@@ -122,3 +122,10 @@ def test_live_sibling_probe_finds_subscription():
     assert found == ["orders_get_subscription"]
     got = samples["orders_get_subscription"][0]
     assert got["args"] == {"subscription_id": "LRS-1"} and "LRO-1" in got["id_formed_from"]
+
+
+@pytest.mark.parametrize("before_outage", [[], [{"policy_id": "returns"}]], ids=["policy_list", "policy_read"])
+def test_policy_outage_stops_discovery(before_outage):
+    w = world([*before_outage, McpTransportError("HTTP 503", status=503)])
+    with pytest.raises(McpTransportError):
+        asyncio.run(common.read_policies(w, [{"name": "policy_list"}, {"name": "policy_read"}]))

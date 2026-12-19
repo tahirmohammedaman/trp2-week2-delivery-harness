@@ -76,3 +76,16 @@ async def test_restart_replays_missing_handoff_after_change_gate(db, monkeypatch
     assert post.await_args.args[0] == "http://127.0.0.1:2345/deliver"
     assert post.await_args.kwargs["json"]["payload"] == DELIVERY["payload"]
     await traffic._http.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["discovery", "waiting"])
+async def test_restart_starts_new_product_discovery_again(db, monkeypatch, stage):
+    db.execute("INSERT INTO orders(run_id, order_id, product_id, world_mode, state, stage, kind) "
+               "VALUES ('r','o','p','live','discovering',?,'new_product')", (stage,))
+    world = {"mcp_url": "https://unused"}
+    store.save_run_secrets("r", world)
+    monkeypatch.setattr(supervisor, "restore_live", AsyncMock())
+    orders = Mock()
+    await pipeline.Pipeline(orders, Mock()).resume()
+    orders.spawn.assert_called_once_with("r", "o", {}, world)
