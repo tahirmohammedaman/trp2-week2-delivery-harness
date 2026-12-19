@@ -10,26 +10,32 @@ its live traffic, including a change order halfway through the shift.
 - Releases of every product: [RELEASES.md](RELEASES.md)
 - Cost and time per stage, per change and per delivery, and routing changes: [RESULTS.md](RESULTS.md)
 - Records: `ledger/` (every stage run), `conversations/` (the interviews behind each mold),
-  `deliveries/` (every delivery served: request id, version, status, time), `releases/`, `events/`
+  `deliveries/` (request ID, serving version, status and timestamps where recorded), `releases/`, `events/`
   (timelines, e.g. the change-over), `readings/` (the product's model reads of customer text, with cost)
 
 ## Start it
 
-Requirements: Linux, Python 3.12 with [uv](https://docs.astral.sh/uv/), podman (sandboxes for the
-builder's tests and the gate), git. On Fedora Silverblue the harness runs inside `toolbox` and reaches
-podman on the host through `flatpak-spawn --host podman` (detected automatically).
+Use Linux with Python 3.12, [uv](https://docs.astral.sh/uv/), Git and Podman. Configure a Sim Hours
+Factory relay endpoint, GitHub App credentials and model keys. The builder and gate use separate
+Podman containers. Set `HARNESS_CHECKS_DIR` to the checkout of
+[the holdout checks](https://github.com/tahirmohammedaman/trp2-week2-holdout-checks) outside the
+product repositories. To block initial releases after a failed gate, set `HARNESS_GATE_WAIVER=0`.
 
 ```sh
-cp .env.example .env        # fill in: Sim Hours relay key, GitHub App, model keys (never commit .env)
+cp .env.example .env
 chmod 600 .env
+# Fill in the credentials and paths in .env before starting.
 uv sync
-./scripts/serve.sh          # relay front door + stage loop; keeps the machine awake (systemd-inhibit)
-./scripts/stop.sh           # stop it
+uv run harness serve
 ```
 
-Then in Sim Hours: My agents > Endpoints > (endpoint with contract `factory`, transport Relay) >
-Check health, Check contract, and start a run. `MODE=explore ./scripts/serve.sh` plays a run without
-building an app (captures the world's tools and the people's answers), for learning a new world safely.
+On Fedora Silverblue, the alternative launcher `./scripts/serve.sh` uses `systemd-inhibit` and
+`toolbox run`. Inside Toolbox the harness calls host Podman through `flatpak-spawn`.
+Use `MODE=explore ./scripts/serve.sh` for interviews without a build.
+
+While the harness is running, open **My agents → Endpoints** in Sim Hours. Select the Factory
+endpoint with Relay transport, check health and contract, then start a run. Stop with Ctrl-C
+or use `./scripts/stop.sh` for the launcher.
 
 Other commands:
 
@@ -41,7 +47,7 @@ uv run python scripts/check_records.py                    # compare exports, tab
 uv run python -m harness.export --run RUN_ID              # write ledger/, conversations/, deliveries/ ... for a run
 uv run python scripts/records.py                          # RELEASES.md and the measured tables in RESULTS.md
 uv run python scripts/plant_bugs.py PRODUCT_ID            # plant bugs in a release, record which checks catch them
-uv run python scripts/verify_releases.py                  # every release commit is in its product repository
+uv run python scripts/verify_releases.py                  # check remote commits where a repository URL is recorded
 uv run python scripts/probe_world.py RUN_ID               # does the run's world answer its factory and app tokens?
 ```
 
@@ -51,35 +57,49 @@ Each product's own repository is created by the harness's GitHub App in the orga
 
 ## Coding harnesses and models registered
 
-The stage routes are data in `src/harness/stages/router.py` (`ROUTES`); the models per provider are in
-`src/harness/kit/runtime/llm.py` (`DEFAULT_MODELS`), overridable per provider with
-`HARNESS_<PROVIDER>_MODELS` in `.env`.
+The harness tries provider routes from left to right and skips providers without keys.
+See `ROUTES` in `src/harness/stages/router.py` and the reader in `src/harness/kit/runtime/reader.py`.
 
-| stage | coding harness | providers, in order |
+| Stage | Harness | Provider routes in order |
 |---|---|---|
-| discover | `harness.discovery` (question planner) | tenx-fast, Groq, Gemini, OpenRouter free, Gemini lite |
-| analyse (mold) | `harness.mold` | tenx, Gemini, OpenRouter free, Gemini lite |
-| plan (interface) | `harness.plan` | tenx, Gemini, OpenRouter free, Gemini lite |
-| implement | builder agent, tests in a podman sandbox | tenx, Gemini, OpenRouter free (lite never writes `decide.py`) |
-| examine / audit | examiner, a different model family from the builder | tenx-alt, Groq, OpenRouter free |
-| change / change patch | `harness.change` + builder patch | tenx-fast, Groq, Gemini lite |
-| product reader | `runtime/reader.py` in each app | tenx-fast, Groq, Gemini lite, OpenRouter free |
+| discover | `harness.discovery` | tenx-fast, groq, gemini, openrouter, gemini-lite |
+| analyse | `harness.mold` | tenx, gemini-pro, openrouter, gemini-lite |
+| plan | `harness.plan` | tenx, gemini-pro, openrouter, gemini-lite |
+| implement | builder agent with Podman tests | tenx, gemini-pro, openrouter, gemini-lite |
+| implement_core (decision code) | builder agent with Podman tests | tenx, gemini-pro, openrouter |
+| examine | examiner | tenx-alt, groq, openrouter |
+| audit | `harness.examiner` | tenx-alt, groq, gemini-lite, openrouter |
+| change | `harness.change` | tenx-fast, groq, gemini-lite |
+| change_patch | builder agent | tenx-fast, groq, gemini-lite, gemini, openrouter |
+| product reader | runtime reader | tenx-fast, groq, gemini-lite, openrouter |
 
-Providers: Google AI Studio (Gemini 3.5 Flash family), Groq (`openai/gpt-oss-120b`, `qwen/qwen3.8-27b`),
-OpenRouter free models, and `tenx`: the cohort's metered OpenAI-compatible key, with models per role set
-in `.env` (`HARNESS_TENX_MODELS`, `HARNESS_TENX_FAST_MODELS`, `HARNESS_TENX_ALT_MODELS`). A provider
-with no key is skipped. Every call is a ledger row with its model, tokens, time and cost.
+Default model IDs come from `DEFAULT_MODELS` in `src/harness/kit/runtime/llm.py`. Override them
+with comma-separated lists such as `HARNESS_TENX_FAST_MODELS` and `HARNESS_GEMINI_PRO_MODELS`.
+
+| Route | Registered defaults in order |
+|---|---|
+| tenx | anthropic/claude-sonnet-5.5, openai/gpt-6.1-sol |
+| tenx-fast | anthropic/claude-haiku-5.5, deepseek/deepseek-v4.1-flash |
+| tenx-alt | openai/gpt-6.1-sol, deepseek/deepseek-v4-pro |
+| groq | openai/gpt-oss-120b, qwen/qwen3.8-27b |
+| gemini | gemini-3.5-flash, gemini-flash-latest, gemini-3.5-flash-lite, gemini-3.8-flash |
+| gemini-pro | gemini-3.5-flash, gemini-flash-latest, gemini-3.8-flash, gemini-3.5-flash-lite |
+| gemini-lite | gemini-3.5-flash-lite, gemini-flash-lite-latest, gemini-3.1-flash-lite |
+| openrouter | openrouter/free, z-ai/glm-5.3:free, nvidia/nemotron-3-ultra-550b-a55b:free, nvidia/nemotron-3.5-super-vl:free |
+| mistral (unused) | devstral-medium-latest, mistral-medium-latest, codestral-latest, mistral-small-latest |
+| cerebras (unused) | gpt-oss-120b, qwen-3-235b-a22b-instruct-2507 |
+
+The tenx routes share the cohort's metered key. Even the core route can reach Flash Lite
+through gemini-pro. Stage results are in `ledger/` and product reader usage is in `readings/`.
 
 ## Credits and what is mine
 
-All code under `src/`, `scripts/`, `mockworld/` and `tests/` was written for this project by Tahir
-Mohammedaman, pair-programming with Claude Code (Anthropic) as the coding assistant. No code was copied
-from other projects. It uses these libraries as dependencies (not vendored): httpx (HTTP client),
-Starlette and uvicorn (product apps' HTTP server), PyJWT (GitHub App tokens), python-dotenv; pytest for
-tests. `mcp` and `google-genai` are declared in `pyproject.toml` but not imported: the MCP Streamable
-HTTP client (`src/harness/world/mcp_http.py`, `src/harness/kit/runtime/mcp_http.py`) and the model
-clients (`src/harness/kit/runtime/llm.py`) are my own, over plain httpx. The container image for
-sandboxes is `docker.io/library/python:3.12-slim`.
+Tahir Mohammedaman built the harness, runtime, scripts, mock world and tests with coding assistance
+from Claude Code (Anthropic) and Codex (OpenAI). My implementations include the relay, stage routing,
+MCP clients (`src/harness/world/mcp_http.py` and `src/harness/kit/runtime/mcp_http.py`), model client,
+gate and traffic router. The clients use httpx. Other dependencies include Starlette and uvicorn for
+the app server, PyJWT for GitHub App tokens, python-dotenv and pytest. See `pyproject.toml` for the
+dependency list. Sandboxes use `docker.io/library/python:3.12-slim` by default.
 
 The product apps (`app/` in each product repository) are written by the builder agent, not by hand;
 their `runtime/` is this repository's `src/harness/kit/runtime/`, copied in at each release.
