@@ -132,3 +132,14 @@ def test_new_product_order_waits_out_a_world_outage(monkeypatch):
         raise AssertionError("a refusal must not be retried")
     except McpError:
         pass
+
+
+def test_gate_catches_refund_that_changes_on_second_call():
+    # The first result alone meets the check. Only the repeat exposes this bug.
+    amounts = iter([3000, 3001])
+
+    def decide(facts, reading, policy):
+        return {"actions": [{"type": "refund", "amount": next(amounts)}]}
+
+    check = {"facts": {}, "expect": {"money": {"refund": 3000}}}
+    assert runner.check_one(decide, [{"version": "1"}], check) == (False, "nondeterministic", True)
