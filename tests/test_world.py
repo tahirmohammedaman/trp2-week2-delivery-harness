@@ -182,3 +182,21 @@ async def test_submit_persists_before_background_build(tmp_path, monkeypatch):
     manager.pipeline.run_new_product.assert_not_awaited()
     await manager._tasks["r", "o"]
     manager.pipeline.run_new_product.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_nested_service_errors_preserve_business_refusals(sleep):
+    def service_error(code):
+        return result({"ok": True, "data": {"status": "error", "response": {"error": code}}})
+
+    client = mcp.McpHttpClient("https://unused", "valid")
+    post = mock_post(client, service_error("offer_expired"), service_error("stock_unavailable"),
+                     service_error("503"), service_error("run_diverged"))
+    for code in ("offer_expired", "stock_unavailable"):
+        response = await client.call_retry("read")
+        assert response["data"]["response"]["error"] == code
+    with pytest.raises(mcp.McpStopped):
+        await client.call_retry("read")
+    sleep.assert_awaited_once_with(1)
+    assert client.access.stopped and post.await_count == 4
+    await client.close()

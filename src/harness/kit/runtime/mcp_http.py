@@ -74,7 +74,11 @@ def stop_reason(error: BaseException) -> str | None:
         return "run closed"
     if getattr(error, "status", None) == 401 or str(getattr(error, "code", "")) == "401":
         return "unauthorized"
-    if re.search(r"\bexpired\b", text) and "session expired" not in text:
+    # A ticket can contain an expired offer. Only an access failure retires the token.
+    if re.search(r"\bexpired\b", text) and "session expired" not in text and (
+            isinstance(error, McpTransportError) or str(error.code).lower() == "expired" or
+            str(error.message).strip().lower() == "expired" or
+            re.search(r"\b(token|credential|key|authorization|jwt|run|bearer|message|deadline)\b", text)):
         return "expired"
     return None
 
@@ -133,24 +137,31 @@ def _parse_tool_result(result: dict) -> ToolResult:
             data = json.loads(text) if text else None
         except json.JSONDecodeError:
             data = text
-    envelope_error = isinstance(data, dict) and (data.get("ok") is False or data.get("error"))
+    # Service errors can sit inside a successful MCP result. Inspect only error fields,
+    # leaving the original envelopes intact for the caller.
+    payload = data
+    if isinstance(payload, dict) and payload.get("ok") is True:
+        payload = payload.get("data", payload)
+    if isinstance(payload, dict) and payload.get("status") == "error":
+        payload = payload.get("response", payload)
+    envelope_error = isinstance(payload, dict) and (payload.get("ok") is False or payload.get("error"))
     if result.get("isError") or envelope_error:
         code = "tool_error"
         msg = ""
-        if isinstance(data, dict):
-            err = data.get("error", data)
+        if isinstance(payload, dict):
+            err = payload.get("error") or payload
             if isinstance(err, dict):
                 code = str(err.get("code", code))
                 msg = str(err.get("message", ""))
             else:
-                msg = f"{err} {data.get('message', '')}".strip()
+                msg = f"{err} {payload.get('message', '')}".strip()
         else:
-            msg = str(data)
+            msg = str(payload)
             # Errors often arrive as text like "phase_closed: ..."
             head = msg.split(":", 1)[0].strip()
             if head and " " not in head and len(head) < 60:
                 code = head
-        error = McpError(code, msg, data)
+        error = McpError(code, msg, payload)
         # Preserve ordinary business refusals returned as data for the plan executor.
         if result.get("isError") or stop_reason(error) or retryable(error):
             raise error
@@ -328,8 +339,9 @@ def retryable(e: BaseException) -> bool:
     if isinstance(e, McpTransportError):
         return e.status is None or e.status in (408, 429) or e.status >= 500
     text = f"{e.code} {e.message}".lower()
-    return any(k in text for k in ("503", "unavailable", "timeout", "temporar", "rate limit", "rate_limit",
-                                   "429", "502", "504", "overload", "brownout"))
+    return any(k in text for k in ("503", "timeout", "temporar", "rate limit", "rate_limit", "429", "502",
+                                   "504", "overload", "brownout", "service_unavailable")) or bool(
+        re.search(r"\bunavailable\b", text))
 
 
 def _iter_sse_json(text: str):
