@@ -15,7 +15,7 @@ import logging
 
 from ..stages.router import call_stage
 from ..store import now_ms, store
-from ..world.mcp_http import McpStopped
+from ..world.mcp_http import McpStopped, retryable
 
 log = logging.getLogger("discovery")
 
@@ -86,12 +86,16 @@ async def interview(w, order: dict, *, policy_text: str = "", product_id: str) -
         except McpStopped:
             raise
         except Exception as e:
+            if retryable(e):
+                raise  # world outage: the order waits and starts again; no error stored as an answer
             log.warning("follow-up round failed: %s", e)
     try:
         log_rows += await _rule_gaps(w, run_id, order_id, people, log_rows, policy_text)
     except McpStopped:
         raise
     except Exception as e:
+        if retryable(e):
+            raise
         log.warning("rule-gap round failed: %s", e)
     return log_rows
 
@@ -211,9 +215,12 @@ async def _ask_all(w, run_id: str, order_id: str, qs: list[dict], start: int) ->
     rows: list[dict | None] = [None] * len(qs)
 
     answers: dict[str, list[str]] = {}
+    outage: list[Exception] = []
 
     async def one(i: int, q: dict) -> None:
         async with sem:
+            if outage:
+                return  # the world stopped answering: ask nothing more this pass
             got = answers.get(q["persona_id"], [])
             if len(got) >= 3 and len(set(got[-3:])) == 1:
                 return  # this person keeps giving one stock answer: more questions add nothing
@@ -223,6 +230,11 @@ async def _ask_all(w, run_id: str, order_id: str, qs: list[dict], start: int) ->
             except McpStopped:
                 raise
             except Exception as e:
+                if retryable(e):
+                    # A timeout or 5xx after every retry is an outage, not the person's answer. Record nothing:
+                    # the order's outage loop waits and asks again, so the mold never reads an error as a rule.
+                    outage.append(e)
+                    return
                 ans = {"error": str(e)}
             text = _answer_text(ans)
             store.execute("INSERT INTO conversations(run_id, order_id, persona_id, topic, question, answer, asked_ms)"
@@ -233,6 +245,10 @@ async def _ask_all(w, run_id: str, order_id: str, qs: list[dict], start: int) ->
             answers.setdefault(q["persona_id"], []).append(text.strip().lower())
 
     await asyncio.gather(*(one(i, q) for i, q in enumerate(qs)))
+    if outage:
+        log.warning("interview: world not answering (%s); %d of %d asked before it stopped",
+                    outage[0], sum(1 for r in rows if r), len(qs))
+        raise outage[0]
     return [r for r in rows if r]
 
 

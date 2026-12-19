@@ -34,12 +34,15 @@ class Pipeline:
         return w
 
     async def resume(self) -> None:
-        """Restore gates before traffic, then start only orders that never entered a stage."""
+        """Restore gates before traffic, then start orders that never entered a stage, and new-product orders
+        stopped in discovery (nothing is built or pushed before the build stage, so discovery starts again:
+        the same thing the outage loop does)."""
         from .deploy.supervisor import restore_live
 
         queued = []
-        for order in store.all("SELECT * FROM orders WHERE world_mode='live' AND state='queued' "
-                               "AND stage='accepted' ORDER BY created_ms"):
+        for order in store.all("SELECT * FROM orders WHERE world_mode='live' AND ((state='queued' "
+                               "AND stage='accepted') OR (kind='new_product' AND state='discovering' "
+                               "AND stage IN ('discovery', 'waiting'))) ORDER BY created_ms"):
             run_id = order["run_id"]
             world = load_run_secrets(run_id)
             if not world or any(world_access(run_id, world, key).stopped for key in ("factory_token", "app_token")):
