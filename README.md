@@ -39,6 +39,8 @@ uv run python scripts/rehearse.py                         # whole run against th
 uv run python -m harness.export --run RUN_ID              # write ledger/, conversations/, deliveries/ ... for a run
 uv run python scripts/records.py                          # RELEASES.md and the measured tables in RESULTS.md
 uv run python scripts/plant_bugs.py PRODUCT_ID            # plant bugs in a release, record which checks catch them
+uv run python scripts/verify_releases.py                  # every release commit is in its product repository
+uv run python scripts/probe_world.py RUN_ID               # does the run's world answer its factory and app tokens?
 ```
 
 Each product's own repository is created by the harness's GitHub App in the organisation named by
