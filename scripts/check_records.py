@@ -63,7 +63,15 @@ def check_releases():
             actual[run_id].append(line)
     for path in sorted((ROOT / "releases").glob("*.jsonl")):
         try:
-            expected = [records.release_row(x) for x in records.jl(path)]
+            releases = records.jl(path)
+            expected = [records.release_row(x) for x in releases]
+            ledger = records.jl(ROOT / "ledger" / path.name)
+            live = [x for x in ledger if x.get("stage") in ("release", "change") and x.get("outcome") == "live"]
+
+            def identity(row):
+                return " ".join(str(row[key]) for key in ("run_id", "product_id", "order_id", "commit_sha"))
+
+            yield compare(f"ledger releases {path.stem}", [identity(x) for x in releases], [identity(x) for x in live])
         except DATA_ERRORS as exc:
             yield f"{path.relative_to(ROOT)} {exc}", False
             continue
@@ -106,13 +114,28 @@ def check_claims():
         yield f"CLAIMS.md {citation}{detail}", not missing
 
 
+def check_submitted_deliveries():
+    for run in records.RUNS:
+        if not run.get("submitted"):
+            continue
+        name = f"{run['run_id']}.jsonl"
+        versions = {(r["product_id"], r["version"]) for r in records.jl(ROOT / "releases" / name)}
+        rows = records.jl(ROOT / "deliveries" / name)
+        invalid = [str(i) for i, row in enumerate(rows, 1)
+                   if not all(row.get(k) for k in ("request_id", "status", "received", "answered"))
+                   or row.get("run_id") != run["run_id"]
+                   or (row.get("product_id"), row.get("served_by_version")) not in versions]
+        detail = " — invalid rows " + ", ".join(invalid) if invalid else ""
+        yield f"submitted deliveries/{name} ({len(rows)} rows){detail}", bool(rows) and not invalid
+
+
 def checks():
     for run in records.RUNS:
         for folder in EXPORTS:
             suffix = "md" if folder == "conversations" else "jsonl"
             path = f"{folder}/{run['run_id']}.{suffix}"
             yield path, (ROOT / path).is_file()
-    for check in (check_results, check_releases, check_claims):
+    for check in (check_results, check_releases, check_submitted_deliveries, check_claims):
         try:
             yield from check()
         except DATA_ERRORS as exc:

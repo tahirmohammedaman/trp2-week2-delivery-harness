@@ -27,11 +27,16 @@ def tree(tmp_path):
         "events": [{"kind": "new_product", "at": "2026-12-19T10:00:00"},
                    {"kind": "release.marked", "at": "2026-12-19T10:00:10"}],
         "ledger": [{"stage": "plan", "model": "planner", "tokens_in": 1234},
-                   {"stage": "change", "outcome": "live", "seconds": 17}],
+                   {"stage": "release", "outcome": "live", "run_id": "demo", "product_id": "shop",
+                    "order_id": "o", "commit_sha": "abcdef123456789"},
+                   {"stage": "change", "outcome": "live", "seconds": 17, "run_id": "demo",
+                    "order_id": "c", "product_id": "shop", "commit_sha": "123456abcdef789"}],
         "deliveries": [{"status": "handled", "served_by_version": "1.0.0"}],
         "readings": [{"model": "reader", "usage": {"cost_usd": 0.05}}],
-        "releases": [{"product_id": "shop", "version": "1.0.0", "commit_sha": "abcdef123456789",
-                      "live": "2026-12-19T10:00:10", "state": "live"}],
+        "releases": [{"run_id": "demo", "order_id": "o", "product_id": "shop", "version": "1.0.0", "commit_sha": "abcdef123456789",
+                      "live": "2026-12-19T10:00:10", "state": "live"},
+                     {"run_id": "demo", "order_id": "c", "product_id": "shop", "version": "1.1.0",
+                      "commit_sha": "123456abcdef789", "live": "2026-12-19T10:00:27", "state": "live"}],
     }
     for folder, rows in exports.items():
         (tmp_path / folder).mkdir()
@@ -94,6 +99,7 @@ def test_duplicate_release_row_is_not_counted_as_one(tree):
 def test_empty_export_is_required_even_when_there_are_no_releases(tree):
     path = tree / "releases/demo.jsonl"
     path.write_text("")
+    (tree / "ledger/demo.jsonl").write_text("")
     assert invoke(tree, "records.py").returncode == 0
     assert invoke(tree, "check_records.py").returncode == 0
     path.unlink()
@@ -118,3 +124,30 @@ def test_separate_change_costs_and_build_rounds(tree):
     report = (tree / "RESULTS.md").read_text()
     assert "| Example | 10 s | - | 1 |" in report
     assert "| 17 s | $0.1000 | $0.3000 | change regression: 1/1 |" in report
+
+
+def test_release_must_match_full_ledger_sha(tree):
+    path = tree / "ledger/demo.jsonl"
+    path.write_text(path.read_text().replace("abcdef123456789", "abcdef123456000"))
+    assert "FAIL ledger releases demo" in invoke(tree, "check_records.py").stdout
+
+
+def test_missing_debrief_fails_only_when_cited(tree):
+    assert invoke(tree, "check_records.py").returncode == 0
+    (tree / "CLAIMS.md").write_text("`debriefs/<run>/debrief.json`")
+    assert "missing debriefs/demo/debrief.json" in invoke(tree, "check_records.py").stdout
+
+
+def test_submitted_delivery_needs_a_released_version_and_answer(tree):
+    manifest = tree / "runs.json"
+    run, = json.loads(manifest.read_text())
+    manifest.write_text(json.dumps([dict(run, submitted=True)]))
+    row = dict(run_id="demo", product_id="shop", request_id="r", status="handled",
+               received="2026-12-19T10:00:11", answered="2026-12-19T10:00:12", served_by_version="1.0.0")
+    for record, valid in [(row, True), (dict(row, answered=None), False), (dict(row, served_by_version="x"), False)]:
+        (tree / "deliveries/demo.jsonl").write_text(json.dumps(record) + "\n")
+        assert invoke(tree, "records.py").returncode == 0
+        result = invoke(tree, "check_records.py")
+        assert result.returncode == (0 if valid else 1), result.stdout
+        if not valid:
+            assert "FAIL submitted deliveries/demo.jsonl" in result.stdout
