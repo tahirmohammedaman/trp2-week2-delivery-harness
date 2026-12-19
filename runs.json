@@ -30,5 +30,12 @@
   "composite": 79,
   "submitted": true,
   "repo": "https://github.com/trp-harness-tahir/halden-trail-halden-trail-returns"
+ },
+ {
+  "run_id": "01a28f31-a412-7582-ad4e-7cb473affa85",
+  "scenario": "larkspur-pantry",
+  "label": "Larkspur run 1",
+  "composite": 59,
+  "repo": "https://github.com/trp-harness-tahir/larkspur-pantry-larkspur-pantry"
  }
 ]

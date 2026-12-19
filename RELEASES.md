@@ -44,3 +44,11 @@ Product repository: https://github.com/trp-harness-tahir/halden-trail-halden-tra
 | halden-trail-01a28030 | 1.0.0 | `afd03fb6b948` | 2026-12-16T19:05:54.143+00:00 | halden-order-1 | retired |
 | halden-trail-01a28030 | 1.1.0 | `3ce54664769e` | 2026-12-16T19:10:57.950+00:00 | halden-change-1 | live |
 
+## Larkspur run 1 (`01a28f31-a412-7582-ad4e-7cb473affa85`)
+
+Product repository: https://github.com/trp-harness-tahir/larkspur-pantry-larkspur-pantry
+
+| product | version | commit | live at (UTC) | order | state |
+|---|---|---|---|---|---|
+| larkspur-pantry-01a28f31 | 1.0.0 | `02813b63d141` | 2026-12-19T17:25:48.049+00:00 | larkspur-order-1 | live |
+

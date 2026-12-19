@@ -1,0 +1,22 @@
+{"at": "2026-12-19T16:45:26.610+00:00", "kind": "new_product", "order_id": "larkspur-order-1", "product_id": "larkspur-pantry-01a28f31", "world_mode": "live", "virtual_now": "2026-03-08T18:00:00Z", "request_text": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items. Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right. Talk to the team."}
+{"at": "2026-12-19T16:45:26.620+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "discovering", "stage": "discovery", "note": "reading the world and asking the client's people", "release": null}
+{"at": "2026-12-19T17:06:22.042+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "discovering", "stage": "discovery", "note": "reading the world and asking the client's people", "release": null}
+{"at": "2026-12-19T17:10:58.876+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "building", "stage": "mold", "note": "39 questions asked; writing the mold", "release": null}
+{"at": "2026-12-19T17:12:29.332+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "building", "stage": "plan", "note": "fixing the interface and issues", "release": null}
+{"at": "2026-12-19T17:13:32.550+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "building", "stage": "implement", "note": "builder agent writing the app; examiner writing holdout checks", "release": null}
+{"at": "2026-12-19T17:19:00.019+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "testing", "stage": "gate", "note": "gate round 1", "release": null}
+{"at": "2026-12-19T17:22:32.912+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "testing", "stage": "gate", "note": "gate round 2", "release": null}
+{"at": "2026-12-19T17:25:44.271+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "testing", "stage": "gate", "note": "gate round 3", "release": null}
+{"at": "2026-12-19T17:25:46.573+00:00", "kind": "release.pushed", "product_id": "larkspur-pantry-01a28f31", "version": "1.0.0", "commit_sha": "02813b63d1412c584e84f7b234fce97287ddc33d"}
+{"at": "2026-12-19T17:25:47.775+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "deploying", "stage": "deploy", "note": "starting 1.0.0", "release": null}
+{"at": "2026-12-19T17:25:48.049+00:00", "kind": "deploy.healthy", "product_id": "larkspur-pantry-01a28f31", "version": "1.0.0", "port": 45577, "pid": 20707}
+{"at": "2026-12-19T17:25:48.049+00:00", "kind": "traffic.switch", "product_id": "larkspur-pantry-01a28f31", "to": "1.0.0", "frm": null, "port": 45577}
+{"at": "2026-12-19T17:25:53.250+00:00", "kind": "release.marked", "order_id": "larkspur-order-1", "result": {"ok": true, "data": {"order_id": "larkspur-order-1", "product_id": "larkspur-pantry-01a28f31", "version": "1.0.0", "seq": 235, "repeat": false}, "error": null, "grade": null}}
+{"at": "2026-12-19T17:25:53.251+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "live", "stage": "released", "note": "gate 9/14 WAIVED (released on best candidate; failures recorded)", "release": "1.0.0"}
+{"at": "2026-12-19T17:31:51.381+00:00", "kind": "deploy.restored", "product_id": "larkspur-pantry-01a28f31", "version": "1.0.0", "port": 45577, "pid": 21772}
+{"at": "2026-12-19T17:31:51.383+00:00", "kind": "traffic.restore", "product_id": "larkspur-pantry-01a28f31", "to": "1.0.0", "frm": null, "port": 45577}
+{"at": "2026-12-19T17:31:51.401+00:00", "kind": "deliver.handed_off_after_defer", "request_id": "LR-26", "status": "deferred", "version": "1.0.0"}
+{"at": "2026-12-19T17:31:51.401+00:00", "kind": "deliver.handed_off_after_defer", "request_id": "LK-18", "status": "deferred", "version": "1.0.0"}
+{"at": "2026-12-19T17:33:40.406+00:00", "kind": "deliver.handed_off_after_defer", "request_id": "LR-29", "status": "deferred", "version": "1.0.0"}
+{"at": "2026-12-19T17:33:40.407+00:00", "kind": "deliver.handed_off_after_defer", "request_id": "LR-27", "status": "deferred", "version": "1.0.0"}
+{"at": "2026-12-19T17:33:40.407+00:00", "kind": "deliver.handed_off_after_defer", "request_id": "LR-28", "status": "deferred", "version": "1.0.0"}
