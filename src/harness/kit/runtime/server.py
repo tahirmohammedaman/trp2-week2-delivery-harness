@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 import uvicorn
@@ -55,13 +56,38 @@ ctx = Ctx(store=store, world=world, run_id=RUN_ID, product_id=PRODUCT_ID, versio
 _tasks: dict[str, asyncio.Task] = {}
 
 
+RETRY_FOR_S = float(os.environ.get("PRODUCT_RETRY_FOR_S", "2700"))  # keep finishing work through a world outage
+
+
+def _outage(e: BaseException) -> bool:
+    """The world did not answer (timeout, 5xx, connection): the work is still to do, and safe to redo."""
+    from .context import _retryable
+    from .mcp_http import McpError, McpTransportError
+    if isinstance(e, McpTransportError):
+        return True
+    return isinstance(e, McpError) and _retryable(e)
+
+
 async def _run_delivery(d: dict) -> dict:
-    try:
-        out = await handlers.handle_delivery(ctx, d)
-    except Exception as e:  # a crash must never move money twice; record it and hand to a person later
-        log.exception("handle_delivery failed")
-        store.log(VERSION, "delivery.error", request_id=d.get("request_id"), error=repr(e))
-        out = {"status": "deferred", "summary": f"accepted; processing error recorded ({type(e).__name__})"}
+    t0 = time.time()
+    attempt = 0
+    while True:
+        try:
+            out = await handlers.handle_delivery(ctx, d)
+            break
+        except Exception as e:  # a crash must never move money twice; record it and hand to a person later
+            attempt += 1
+            if _outage(e) and time.time() - t0 < RETRY_FOR_S:
+                # saved decisions and keyed writes make a re-run safe: nothing is decided or done twice
+                delay = min(60.0, 5.0 * 2 ** min(attempt, 4))
+                store.log(VERSION, "delivery.retry", request_id=d.get("request_id"), attempt=attempt, error=repr(e)[:300],
+                          retry_in_s=delay)
+                await asyncio.sleep(delay)
+                continue
+            log.exception("handle_delivery failed")
+            store.log(VERSION, "delivery.error", request_id=d.get("request_id"), error=repr(e))
+            out = {"status": "deferred", "summary": f"accepted; processing error recorded ({type(e).__name__})"}
+            break
     if not isinstance(out, dict):
         out = {"status": "handled", "summary": str(out)}
     out.setdefault("status", "handled")
@@ -163,13 +189,49 @@ async def health(request: Request) -> JSONResponse:
                          "policies": [p.get("version") for p in policies]})
 
 
+def _resume(rows: list[dict]) -> None:
+    for r in rows:
+        rid = r["request_id"]
+        if rid in _tasks:
+            continue
+        try:
+            payload = json.loads(r["subject"] or "{}")
+        except ValueError:
+            payload = {}
+        d = {"request_id": rid, "kind": r["kind"], "virtual_now": r["virtual_now"], "payload": payload, "run_id": RUN_ID}
+        store.log(VERSION, "delivery.resumed", request_id=rid, from_version=r["version"])
+        _tasks[rid] = asyncio.create_task(_run_delivery(d))
+
+
+async def _resume_loop() -> None:
+    """Unfinished work is not lost: on start, this version resumes its own unfinished requests (a restart);
+    later it takes over those of an older version that has been stopped (drained past 300 s)."""
+    _resume(store.all("SELECT * FROM requests WHERE final IS NULL AND version=? AND received_ms > ?",
+                      (VERSION, now_ms() - 3_600_000)))
+    while True:
+        await asyncio.sleep(30)
+        try:
+            old = store.all("SELECT * FROM requests WHERE final IS NULL AND version<>? AND received_ms < ? AND received_ms > ?",
+                            (VERSION, now_ms() - 300_000, now_ms() - 3_600_000))
+            mine = []
+            for r in old:
+                if store.x("UPDATE requests SET version=? WHERE request_id=? AND version=? AND final IS NULL",
+                           (VERSION, r["request_id"], r["version"])).rowcount:
+                    mine.append(r)
+            _resume(mine)
+        except Exception:
+            log.exception("resume failed")
+
+
 @contextlib.asynccontextmanager
 async def _lifespan(_app):
     task = asyncio.create_task(_reconcile_loop())
+    resume = asyncio.create_task(_resume_loop())
     try:
         yield
     finally:
         task.cancel()
+        resume.cancel()
 
 
 app = Starlette(routes=[Route("/deliver", deliver, methods=["POST"]), Route("/webhook", webhook, methods=["POST"]),

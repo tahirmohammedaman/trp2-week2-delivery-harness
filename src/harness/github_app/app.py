@@ -118,11 +118,15 @@ async def commit_all(repo: Path, message: str, author: tuple[str, str]) -> str:
     env = dict(os.environ)
     env.update({"GIT_AUTHOR_NAME": author[0], "GIT_AUTHOR_EMAIL": author[1],
                 "GIT_COMMITTER_NAME": author[0], "GIT_COMMITTER_EMAIL": author[1]})
-    await _git(repo, "add", "-A")
-    status = await _git(repo, "status", "--porcelain")
+    if not (repo / ".git").exists():
+        # never let git walk up to an enclosing repository (e.g. the harness's own) and commit there
+        await init_repo(repo)
+    env["GIT_CEILING_DIRECTORIES"] = str(repo.resolve().parent)
+    await _git(repo, "add", "-A", env=env)
+    status = await _git(repo, "status", "--porcelain", env=env)
     if status:
         await _git(repo, "commit", "-q", "-m", message, env=env)
-    return await _git(repo, "rev-parse", "HEAD")
+    return await _git(repo, "rev-parse", "HEAD", env=env)
 
 
 async def init_repo(path: Path) -> None:
