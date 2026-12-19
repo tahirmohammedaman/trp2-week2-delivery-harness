@@ -18,8 +18,9 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from ..store import dumps, now_ms, store
-from ..world.client import mark_closed
+from ..store import dumps, load_run_secrets, now_ms, store
+from ..world.client import mark_closed, world_access
+from ..world.mcp_http import retry_delay
 
 log = logging.getLogger("traffic")
 
@@ -64,6 +65,7 @@ class TrafficRouter:
         self._inflight: dict[tuple[str, str, str], asyncio.Future] = {}
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(130.0, connect=3.0))
         self._bg: set[asyncio.Task] = set()
+        self._pending: set[tuple[str, str, str]] = set()
 
     # ---- registry -----------------------------------------------------------------
     def product(self, run_id: str | None, product_id: str) -> ProductTraffic:
@@ -92,6 +94,14 @@ class TrafficRouter:
         store.event("traffic.restore" if restored else "traffic.switch", run_id, product_id=product_id, to=app.version,
                     frm=old.version if old else None, port=app.port)
         log.info("traffic: %s live -> %s (port %d)", product_id, app.version, app.port)
+        # Only retry handoffs the product never acknowledged. Its own database owns the rest.
+        for row in store.all("SELECT request_id, kind, virtual_now, payload FROM deliveries "
+                             "WHERE run_id=? AND product_id=? AND served_by_version IS NULL "
+                             "AND (status='deferred' OR status IS NULL)", (run_id, product_id)):
+            key = (run_id, product_id, row["request_id"])
+            if key not in self._inflight and key not in self._pending:
+                args = {**row, "product_id": product_id, "payload": json.loads(row["payload"] or "{}")}
+                self._defer_until_live(p, args, "resuming pending delivery")
         if p.pending_webhooks:
             queued, p.pending_webhooks = p.pending_webhooks, []
             for wh in queued:
@@ -146,7 +156,8 @@ class TrafficRouter:
             result = await self._deliver_new(run_id, args, deadline_ms)
         except Exception as e:  # never fail a delivery answer: defer and log
             log.exception("deliver %s failed", request_id)
-            result = {"request_id": request_id, "status": "deferred", "summary": f"accepted; internal retry ({type(e).__name__})"}
+            result = self._defer_until_live(self.product(run_id, product_id), args,
+                                            f"handoff failed ({type(e).__name__})", error=e)
         result["request_id"] = request_id
         store.execute(
             "UPDATE deliveries SET status=?, served_by_version=?, summary=?, result=?, answered_ms=? "
@@ -190,45 +201,64 @@ class TrafficRouter:
             try:
                 await asyncio.wait_for(gate.live.wait(), timeout=max(0.1, left))
             except asyncio.TimeoutError:
-                return self._defer_until_live(p, args, "held for the change order", gate=gate)
+                return self._defer_until_live(p, args, "held for the change order")
         if held:
             store.execute("UPDATE deliveries SET held_ms=? WHERE run_id=? AND product_id=? AND request_id=?",
                           (int((time.monotonic() - t0) * 1000), run_id, product_id, request_id))
         budget = remaining - (time.monotonic() - t0)
         return await self._call_app(p, args, budget)
 
-    def _defer_until_live(self, p: ProductTraffic, args: dict, why: str, gate: ChangeGate | None = None) -> dict:
-        async def finish():
-            if gate is not None:
-                await gate.live.wait()
-            else:
-                await p.live_event.wait()
-            res = await self._call_app(p, args, 110.0)
-            store.event("deliver.finished_after_defer", p.run_id, request_id=args.get("request_id"),
-                        status=res.get("status"), version=res.get("served_by_version"))
-            store.execute("UPDATE deliveries SET summary=? WHERE run_id=? AND product_id=? AND request_id=?",
-                          (f"[deferred: {why}] then {res.get('status')} by {res.get('served_by_version')}: {res.get('summary', '')}"[:2000],
-                           p.run_id, p.product_id, args.get("request_id")))
-        self._spawn(finish())
-        return {"request_id": args.get("request_id"), "status": "deferred",
-                "summary": f"accepted; {why}; will complete on the next live version"}
+    def _defer_until_live(self, p: ProductTraffic, args: dict, why: str, error: Exception | None = None) -> dict:
+        key = (p.run_id, p.product_id, args["request_id"])
+        if key not in self._pending:
+            self._pending.add(key)
+            self._spawn(self._finish_handoff(p, args, key, why, error))
+        return {"request_id": args["request_id"], "status": "deferred",
+                "summary": f"accepted; {why}; queued for delivery"}
+
+    async def _finish_handoff(self, p: ProductTraffic, args: dict, key: tuple, why: str, error: Exception | None) -> None:
+        try:
+            access = world_access(p.run_id, load_run_secrets(p.run_id) or {})
+            await p.live_event.wait()
+            attempt = 0
+            while not access.stopped and p.live:
+                if error:
+                    await asyncio.sleep(retry_delay(error, attempt))
+                    attempt += 1
+                    error = None
+                    continue
+                gate = p.change
+                if gate and not gate.live.is_set() and _at_or_after(args.get("virtual_now"), gate.virtual_from):
+                    await gate.live.wait()
+                    continue
+                try:
+                    res = await self._call_app(p, args, 110.0)
+                except (httpx.HTTPError, ValueError) as e:
+                    error = e
+                    continue
+                version = res["served_by_version"]
+                event = "deliver.handed_off_after_defer" if res["status"] == "deferred" else "deliver.finished_after_defer"
+                store.event(event, p.run_id, request_id=args["request_id"], status=res["status"], version=version)
+                # Keep the first relay answer stable even when the handoff succeeds later.
+                store.execute("UPDATE deliveries SET served_by_version=?, summary=? "
+                              "WHERE run_id=? AND product_id=? AND request_id=?",
+                              (version, f"[deferred: {why}] then {res['status']} by {version}: {res.get('summary', '')}"[:2000],
+                               *key))
+                return
+        finally:
+            self._pending.discard(key)
 
     async def _call_app(self, p: ProductTraffic, args: dict, budget_s: float) -> dict:
         app = p.live
         assert app is not None
         body = {**args, "run_id": p.run_id, "budget_ms": int(max(1.0, budget_s - 1.0) * 1000)}
-        try:
-            r = await self._http.post(f"{app.base}/deliver", json=body, timeout=max(2.0, budget_s))
-            r.raise_for_status()
-            out = r.json()
-        except (httpx.HTTPError, ValueError) as e:
-            log.warning("app %s deliver error: %s", app.version, e)
-            return {"request_id": args.get("request_id"), "status": "deferred", "served_by_version": app.version,
-                    "summary": "accepted; the app will complete it in the background"}
+        r = await self._http.post(f"{app.base}/deliver", json=body, timeout=max(2.0, budget_s))
+        r.raise_for_status()
+        out = r.json()
+        if not isinstance(out, dict) or out.get("status") not in ("handled", "deferred", "rejected"):
+            raise ValueError("invalid product response")
         out.setdefault("served_by_version", app.version)
         out["request_id"] = args.get("request_id")
-        if out.get("status") not in ("handled", "deferred", "rejected"):
-            out["status"] = "deferred"
         if isinstance(out.get("summary"), str):
             out["summary"] = out["summary"][:2000]
         return out

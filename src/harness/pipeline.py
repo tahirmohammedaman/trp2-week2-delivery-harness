@@ -13,7 +13,7 @@ import logging
 import os
 
 from .store import load_run_secrets, store
-from .world.client import World, run_dir
+from .world.client import World, run_dir, world_access
 from .world.mcp_http import McpStopped
 
 log = logging.getLogger("pipeline")
@@ -34,12 +34,22 @@ class Pipeline:
         return w
 
     async def resume(self) -> None:
-        """On restart: nothing to resume yet beyond what release state restores (see deploy)."""
-        try:
-            from .deploy.supervisor import restore_live
-            await restore_live(self)
-        except ImportError:
-            pass
+        """Restore gates before traffic, then start only orders that never entered a stage."""
+        from .deploy.supervisor import restore_live
+
+        queued = []
+        for order in store.all("SELECT * FROM orders WHERE world_mode='live' AND state='queued' "
+                               "AND stage='accepted' ORDER BY created_ms"):
+            run_id = order["run_id"]
+            world = load_run_secrets(run_id)
+            if not world or any(world_access(run_id, world, key).stopped for key in ("factory_token", "app_token")):
+                continue
+            if order["kind"] == "change":
+                self.traffic.begin_change(run_id, order["product_id"], order["order_id"], order["virtual_now"])
+            queued.append((order, world))
+        await restore_live(self)
+        for order, world in queued:
+            self.orders.spawn(order["run_id"], order["order_id"], {}, world)
 
     # ------------------------------------------------------------------------------------------
     async def run_new_product(self, order: dict, world: dict) -> None:

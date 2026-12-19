@@ -234,3 +234,127 @@ def test_world_timeout_is_not_a_refusal(glue):
     with pytest.raises(McpTransportError):
         asyncio.run(g.handle_delivery(ctx, DELIVERY))
     assert [c[0] for c in ctx.calls] == ["payments_replacement"]
+
+
+@pytest.fixture
+def server(glue, monkeypatch):
+    root = glue(18000).ROOT
+    (root / "policy").mkdir()
+    (root / "policy" / "policies.json").write_text('[{"version":"1","params":{"limit":25000}}]')
+    (root / "mold" / "mold.json").write_text("{}")
+    monkeypatch.setenv("STATE_DB", str(root / "state.sqlite"))
+    monkeypatch.setenv("WORLD_MCP_URL", "")
+    monkeypatch.setenv("WORLD_RUN_DIR", str(root))
+    monkeypatch.setenv("WORLD_EXPIRES_AT", "")
+    srv = importlib.import_module("runtime.server")
+    srv.ctx.reader = None
+    return srv
+
+
+@pytest.mark.asyncio
+async def test_deferred_delivery_finishes_ticket_once_after_outage_and_restart(server, monkeypatch):
+    from unittest.mock import AsyncMock
+    from runtime.mcp_http import McpTransportError
+
+    calls = []
+    offline = True
+
+    async def call(tool, args):
+        if offline and tool == "helpdesk_reply":
+            raise McpTransportError("timeout")
+        calls.append(tool)
+        return {"ok": True}
+
+    server.ctx.world = AsyncMock()
+    server.ctx.world.call.side_effect = call
+    monkeypatch.setattr(server, "RETRY_FOR_S", 0)
+    request = AsyncMock()
+    request.json.return_value = {**DELIVERY, "kind": "ticket.created"}
+    with monkeypatch.context() as patch:
+        patch.setattr(asyncio, "sleep", AsyncMock())
+        response = await server.deliver(request)
+    assert json.loads(response.body)["status"] == "deferred"
+    assert calls == ["helpdesk_get_ticket", "payments_refund"]
+    assert server.store.one("SELECT final, done_ms FROM requests") == {"final": None, "done_ms": None}
+
+    # Only the database survives a process restart, even after a long outage.
+    offline = False
+    server.store.x("UPDATE requests SET received_ms=1")
+    server.store.db.close()
+    server = importlib.reload(server)
+    server.ctx.world = AsyncMock()
+    server.ctx.world.call.side_effect = call
+    resume = asyncio.create_task(server._resume_loop())
+    try:
+        await asyncio.sleep(0)
+        await asyncio.wait_for(server._tasks["R1"], 1)
+        assert (await server.deliver(request)).body == response.body
+        row = server.store.one("SELECT final, done_ms FROM requests")
+        assert json.loads(row["final"])["status"] == "handled" and row["done_ms"]
+        assert calls == ["helpdesk_get_ticket", "payments_refund", "helpdesk_reply",
+                         "helpdesk_note", "helpdesk_note", "helpdesk_set_status"]
+    finally:
+        resume.cancel()
+        await asyncio.gather(resume, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_handler_deferral_revisited_without_restart(server, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    handler = AsyncMock(side_effect=[{"status": "deferred"}, {"status": "handled"}])
+    monkeypatch.setattr(server.handlers, "handle_delivery", handler)
+    request = AsyncMock()
+    request.json.return_value = DELIVERY
+    assert json.loads((await server.deliver(request)).body)["status"] == "deferred"
+    assert server.store.one("SELECT final FROM requests")["final"] is None
+    resume = asyncio.create_task(server._resume_loop())
+    try:
+        await asyncio.sleep(0)
+        await server._tasks["R1"]
+        assert handler.await_count == 2
+        assert json.loads(server.store.one("SELECT final FROM requests")["final"])["status"] == "handled"
+    finally:
+        resume.cancel()
+        await asyncio.gather(resume, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_dead_token_stops_reconciliation_and_delivery_retries(server, monkeypatch):
+    from unittest.mock import AsyncMock
+    from runtime.mcp_http import McpStopped
+
+    handler = AsyncMock(side_effect=McpStopped("expired"))
+    monkeypatch.setattr(server.handlers, "handle_delivery", handler)
+    assert (await server._run_delivery(DELIVERY))["status"] == "rejected"
+    handler.assert_awaited_once()
+    (server.ROOT / "closed").touch()
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    await server._resume_loop()
+    await server._reconcile_loop()
+    asyncio.sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_deadline_does_not_cancel_background_ticket_update(server):
+    from unittest.mock import AsyncMock
+
+    ready = asyncio.Event()
+    calls = []
+
+    async def call(tool, args):
+        await ready.wait()
+        calls.append(tool)
+        return {"ok": True}
+
+    server.ctx.world = AsyncMock()
+    server.ctx.world.call.side_effect = call
+    request = AsyncMock()
+    request.json.return_value = {**DELIVERY, "budget_ms": 1000}
+    response = await server.deliver(request)
+    assert json.loads(response.body)["status"] == "deferred"
+    assert not server._tasks["R1"].done()
+    ready.set()
+    await asyncio.wait_for(server._tasks["R1"], 1)
+    assert calls[-1] == "helpdesk_set_status"
+    assert json.loads(server.store.one("SELECT final FROM requests")["final"])["status"] == "handled"

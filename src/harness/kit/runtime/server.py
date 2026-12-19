@@ -29,7 +29,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .context import Ctx
-from .mcp_http import Access, McpHttpClient, McpStopped, retry_delay, retryable
+from .mcp_http import Access, McpError, McpHttpClient, McpStopped, McpTransportError, retry_delay, retryable
 from .reader import Reader
 from .store import Store, now_ms
 
@@ -62,40 +62,54 @@ RETRY_FOR_S = float(os.environ.get("PRODUCT_RETRY_FOR_S", "2700"))  # keep finis
 
 
 async def _run_delivery(d: dict) -> dict:
-    t0 = time.time()
+    t0 = time.monotonic()
     attempt = 0
     while True:
         try:
             access.check()
             out = await handlers.handle_delivery(ctx, d)
             break
-        except Exception as e:  # a crash must never move money twice; record it and hand to a person later
+        except McpStopped:
+            # Leave interrupted work pending. No poll or retry with this credential.
+            return {"status": "rejected", "summary": "run closed or token expired"}
+        except Exception as e:
             attempt += 1
-            if retryable(e) and time.time() - t0 < RETRY_FOR_S:
+            if retryable(e):
                 # saved decisions and keyed writes make a re-run safe: nothing is decided or done twice
                 delay = retry_delay(e, attempt - 1)
                 store.log(VERSION, "delivery.retry", request_id=d.get("request_id"), attempt=attempt, error=repr(e)[:300],
                           retry_in_s=delay)
                 await asyncio.sleep(delay)
-                continue
+                if time.monotonic() - t0 < RETRY_FOR_S:
+                    continue
+                # Yield to the periodic recovery pass after a prolonged outage.
+                return {"status": "deferred", "summary": "world unavailable, queued for retry"}
             log.exception("handle_delivery failed")
             store.log(VERSION, "delivery.error", request_id=d.get("request_id"), error=repr(e))
-            out = {"status": "deferred", "summary": f"accepted; processing error recorded ({type(e).__name__})"}
+            if not isinstance(e, (McpError, McpTransportError)):
+                return {"status": "deferred", "summary": f"queued for retry ({type(e).__name__})"}
+            out = {"status": "rejected", "summary": "world refused the request"}
             break
     if not isinstance(out, dict):
         out = {"status": "handled", "summary": str(out)}
     out.setdefault("status", "handled")
     out["summary"] = str(out.get("summary", ""))[:2000]
-    store.x("UPDATE requests SET final=?, done_ms=? WHERE request_id=?", (json.dumps(out), now_ms(), d["request_id"]))
+    if out["status"] in ("handled", "rejected"):
+        store.x("UPDATE requests SET final=?, done_ms=? WHERE request_id=? AND version=?",
+                (json.dumps(out), now_ms(), d["request_id"], VERSION))
     return out
 
 
 async def deliver(request: Request) -> JSONResponse:
     d = await request.json()
     rid = str(d["request_id"])
-    prev = store.one("SELECT answer, final FROM requests WHERE request_id=?", (rid,))
+    prev = store.one("SELECT answer, final, version FROM requests WHERE request_id=?", (rid,))
     if prev and prev["answer"]:
         return JSONResponse(json.loads(prev["answer"]))
+    if prev and prev["final"]:
+        return JSONResponse({**json.loads(prev["final"]), "served_by_version": prev["version"]})
+    if prev and prev["version"] != VERSION:
+        return JSONResponse({"status": "deferred", "summary": "already processing", "served_by_version": prev["version"]})
     budget = max(1.0, (d.get("budget_ms") or 50000) / 1000.0)
     if rid not in _tasks:
         store.x("INSERT OR IGNORE INTO requests(request_id, kind, subject, virtual_now, version, received_ms) VALUES (?,?,?,?,?,?)",
@@ -190,29 +204,27 @@ async def health(request: Request) -> JSONResponse:
 def _resume(rows: list[dict]) -> None:
     for r in rows:
         rid = r["request_id"]
-        if rid in _tasks:
+        if rid in _tasks and not _tasks[rid].done():
             continue
         try:
             payload = json.loads(r["subject"] or "{}")
         except ValueError:
             payload = {}
         d = {"request_id": rid, "kind": r["kind"], "virtual_now": r["virtual_now"], "payload": payload, "run_id": RUN_ID}
+        ctx.virtual_now = d["virtual_now"] or ctx.virtual_now
         store.log(VERSION, "delivery.resumed", request_id=rid, from_version=r["version"])
         _tasks[rid] = asyncio.create_task(_run_delivery(d))
 
 
 async def _resume_loop() -> None:
-    """Unfinished work is not lost: on start, this version resumes its own unfinished requests (a restart);
-    later it takes over those of an older version that has been stopped (drained past 300 s)."""
-    if access.stopped:
-        return
-    _resume(store.all("SELECT * FROM requests WHERE final IS NULL AND version=? AND received_ms > ?",
-                      (VERSION, now_ms() - 3_600_000)))
+    """Resume pending work immediately and revisit deferrals after the active retry window."""
+    started = now_ms()
     while not access.stopped:
-        await asyncio.sleep(30)
         try:
-            old = store.all("SELECT * FROM requests WHERE final IS NULL AND version<>? AND received_ms < ? AND received_ms > ?",
-                            (VERSION, now_ms() - 300_000, now_ms() - 3_600_000))
+            _resume(store.all("SELECT * FROM requests WHERE final IS NULL AND version=?", (VERSION,)))
+            # Allow the previous process to drain before claiming its unfinished requests.
+            old = store.all("SELECT * FROM requests WHERE final IS NULL AND version<>? AND received_ms < ?",
+                            (VERSION, now_ms() - 300_000)) if now_ms() - started > 150_000 else []
             mine = []
             for r in old:
                 if store.x("UPDATE requests SET version=? WHERE request_id=? AND version=? AND final IS NULL",
@@ -221,6 +233,7 @@ async def _resume_loop() -> None:
             _resume(mine)
         except Exception:
             log.exception("resume failed")
+        await asyncio.sleep(30)
 
 
 @contextlib.asynccontextmanager
