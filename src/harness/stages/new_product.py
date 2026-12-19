@@ -24,6 +24,7 @@ log = logging.getLogger("new_product")
 MAX_GATE_ROUNDS = int(os.environ.get("HARNESS_GATE_ROUNDS", "3"))
 # wall-clock budget for implement + gate; past it the best candidate seen is released
 BUILD_BUDGET_S = float(os.environ.get("HARNESS_BUILD_BUDGET_S", "1800"))
+STALE_APP_FILES = ("app/gather.py", "app/decide.py", "app/handlers.py", "tests/test_decide.py")
 
 
 async def run_new_product(pipe, order: dict, world: dict) -> None:
@@ -60,7 +61,12 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
         await gh.token()
         repo_url = await gh.ensure_repo(repo_name, f"{order.get('client_name')}: {mold.get('summary', '')}")
     await _prepare_repo(repo, gh, repo_name)
-    author = gh.author if gh.enabled else ("delivery-harness[bot]", "delivery-harness@users.noreply.github.com")
+    # The repository is per client, so it holds the previous run's app. A new product is built from this run's
+    # mold: drop the old app files, so a file the builder fails to write this time is written again, never inherited
+    # (Larkspur run 2 kept run 1's gather.py, written with no tool list, when one builder answer did not parse).
+    for stale in STALE_APP_FILES:
+        (repo / stale).unlink(missing_ok=True)
+    author =gh.author if gh.enabled else ("delivery-harness[bot]", "delivery-harness@users.noreply.github.com")
     write_json(repo / "mold" / "mold.json", mold)
     (repo / "mold" / "MOLD.md").write_text(mold_markdown(mold, log_rows))
     write_json(repo / "mold" / "conversation.json", log_rows)
