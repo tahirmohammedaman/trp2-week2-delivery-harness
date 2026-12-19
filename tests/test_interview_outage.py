@@ -5,9 +5,11 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from harness import store
+from harness import orders, store
 from harness.config import settings
 from harness.discovery import interview
+from harness.stages import common
+from harness.world import client as world_client
 from harness.world.mcp_http import McpError, McpTransportError
 
 
@@ -56,7 +58,6 @@ def test_answers_are_recorded(db):
 
 
 # ---- tool capture: an outage must stop the build, never leave the builder with no tools -----------------
-from harness.world import client as world_client  # noqa: E402
 
 
 def _world(tmp_path, monkeypatch, factory_side, app_side):
@@ -85,8 +86,37 @@ def test_capture_tools_empty_factory_list_raises(tmp_path, monkeypatch):
         asyncio.run(w.capture_tools())
 
 
+@pytest.mark.asyncio
+async def test_order_waits_for_factory_tools_before_continuing(db, tmp_path, monkeypatch):
+    w = _world(tmp_path, monkeypatch, [[], [{"name": "view"}]], [[], []])
+    monkeypatch.setattr(orders, "store", db)
+    monkeypatch.setenv("WORLD_OUTAGE_WAIT_S", "60")
+    sleep = AsyncMock()
+    monkeypatch.setattr(orders.asyncio, "sleep", sleep)
+    manager = orders.OrderManager(None)
+    manager.pipeline = Mock()
+    manager.set_state = Mock()
+    build = Mock()
+
+    async def discover(order, world):
+        tools = await w.capture_tools()
+        build(tools["factory"])
+
+    manager.pipeline.run_new_product = discover
+    await manager._new_product_through_outages({"run_id": "run-1", "order_id": "o"}, {})
+    sleep.assert_awaited_once()
+    assert manager.set_state.call_args.args[2:4] == ("discovering", "waiting")
+    build.assert_called_once_with([{"name": "view"}])
+
+
+@pytest.mark.parametrize("before_outage", [[], [{"policy_id": "returns"}]], ids=["policy_list", "policy_read"])
+def test_policy_outage_stops_discovery(before_outage):
+    w = world([*before_outage, McpTransportError("HTTP 503", status=503)])
+    with pytest.raises(McpTransportError):
+        asyncio.run(common.read_policies(w, [{"name": "policy_list"}, {"name": "policy_read"}]))
+
+
 # ---- sibling ids: an entity id no answer carries, formed from a known id -----------------------------------
-from harness.stages import common  # noqa: E402
 
 
 def test_sibling_ids_from_order_id():
@@ -122,10 +152,3 @@ def test_live_sibling_probe_finds_subscription():
     assert found == ["orders_get_subscription"]
     got = samples["orders_get_subscription"][0]
     assert got["args"] == {"subscription_id": "LRS-1"} and "LRO-1" in got["id_formed_from"]
-
-
-@pytest.mark.parametrize("before_outage", [[], [{"policy_id": "returns"}]], ids=["policy_list", "policy_read"])
-def test_policy_outage_stops_discovery(before_outage):
-    w = world([*before_outage, McpTransportError("HTTP 503", status=503)])
-    with pytest.raises(McpTransportError):
-        asyncio.run(common.read_policies(w, [{"name": "policy_list"}, {"name": "policy_read"}]))
