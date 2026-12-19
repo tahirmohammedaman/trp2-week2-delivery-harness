@@ -95,3 +95,40 @@ def test_rule_gap_round_asks_unstated_rules(monkeypatch):
     assert all(r["rule"] is None for r in got)  # rule-number round off: closing questions only
     assert len(got) == 2
     assert {r["persona_id"] for r in got} == {"rosa", "tomas"}
+
+
+def test_new_product_order_waits_out_a_world_outage(monkeypatch):
+    import asyncio
+    from harness import orders as orders_mod
+    from harness.world.mcp_http import McpError, McpTransportError
+
+    calls = []
+
+    class P:
+        async def run_new_product(self, order, world):
+            calls.append(1)
+            if len(calls) < 3:
+                raise McpTransportError("ReadTimeout")
+            return "built"
+
+    o = orders_mod.OrderManager.__new__(orders_mod.OrderManager)
+    o.pipeline = P()
+    monkeypatch.setattr(o, "set_state", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(orders_mod.store, "event", lambda *a, **k: None)
+
+    async def no_sleep(s):
+        return None
+    monkeypatch.setattr(orders_mod.asyncio, "sleep", no_sleep)
+    order = {"run_id": "r", "order_id": "o"}
+    assert asyncio.run(o._new_product_through_outages(order, {})) == "built"
+    assert len(calls) == 3
+
+    class Refuse(P):
+        async def run_new_product(self, order, world):
+            raise McpError("invalid_args", "bad product id")
+    o.pipeline = Refuse()
+    try:
+        asyncio.run(o._new_product_through_outages(order, {}))
+        raise AssertionError("a refusal must not be retried")
+    except McpError:
+        pass

@@ -53,7 +53,9 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
 8. **World outages**: when Sim Hours stops answering (18-19 Dec: 502s, then timeouts on the run's
    world), a product's deliveries cannot read or act. The product answers `deferred`, keeps re-running
    the work for up to 45 min (safe, because decisions are saved and writes are keyed), and resumes
-   unfinished work after a restart. Work the world never lets finish stays undone.
+   unfinished work after a restart; a timeout is never taken for a refusal (no fallback refund). A
+   new-product order whose world stops answering waits and starts again for up to 45 min (the 19 Dec
+   contract check 01a28ba0 failed in discovery before this). Work the world never lets finish stays undone.
    `scripts/probe_world.py` tells whether the world answers before a graded run is spent.
 
 ## Note to a client
