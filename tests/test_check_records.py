@@ -151,3 +151,12 @@ def test_submitted_delivery_needs_a_released_version_and_answer(tree):
         assert result.returncode == (0 if valid else 1), result.stdout
         if not valid:
             assert "FAIL submitted deliveries/demo.jsonl" in result.stdout
+
+
+def test_failed_stage_calls_are_reported_separately(tree):
+    with (tree / "ledger/demo.jsonl").open("a") as f:
+        f.write(json.dumps(dict(stage="plan", model="none", outcome="error", seconds=45)) + "\n")
+    assert invoke(tree, "records.py").returncode == 0
+    report = (tree / "RESULTS.md").read_text()
+    assert "| Example | plan | 1 | 45 s | $0.0000 |" in report
+    assert "| Example | plan | 1 | 0 s | 1234 |" in report

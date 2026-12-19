@@ -63,10 +63,13 @@ def releases_md() -> str:
 def stage_table(runs: list[dict]) -> list[str]:
     out = ["| run | stage | model calls | wall time (sum of calls) | tokens in | tokens out | cost |",
            "|---|---|---|---|---|---|---|"]
+    failed = defaultdict(list)
     for r in runs:
         rows = jl(ROOT / "ledger" / f"{r['run_id']}.jsonl")
         agg = defaultdict(lambda: [0, 0.0, 0, 0, 0.0])
         for x in rows:
+            if x.get("model") == "none" and x.get("outcome") == "error":
+                failed[r["label"], x["stage"]].append(x)
             if x.get("model") in (None, "-", "none"):
                 continue
             a = agg[x["stage"]]
@@ -79,6 +82,13 @@ def stage_table(runs: list[dict]) -> list[str]:
             if st in agg:
                 a = agg[st]
                 out.append(f"| {r['label']} | {st} | {a[0]} | {fmt_s(a[1])} | {a[2]} | {a[3]} | {money(a[4])} |")
+    if failed:
+        out += ["", "### Failed stage calls without a model response (from ledger/)", "",
+                "| run | stage | failed calls | sum of call times | recorded cost |", "|---|---|---|---|---|"]
+        for (label, stage), failures in failed.items():
+            duration = sum(x.get("seconds") or 0 for x in failures)
+            cost = sum(x.get("cost_usd") or 0 for x in failures)
+            out.append(f"| {label} | {stage} | {len(failures)} | {fmt_s(duration)} | {money(cost)} |")
     return out
 
 
@@ -153,7 +163,7 @@ def results_generated() -> str:
               for r in runs]
     parts += ["", "### Time to release and to change", ""] + build_times(runs)
     parts += ["", "### Cost and time per stage (from ledger/)", "",
-              "Times sum successful stage calls including retries. Parallel calls overlap. Failed chains with no model are excluded.", ""]
+              "Times sum successful stage calls including retries. Parallel calls overlap. Failed calls are listed separately.", ""]
     parts += stage_table(runs)
     parts += ["", "### Per accepted change (from ledger/)", "",
               "Costs sum ledger charges for that order before the live row and across the whole order,",

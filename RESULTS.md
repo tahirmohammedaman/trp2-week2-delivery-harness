@@ -32,7 +32,7 @@
 
 ### Cost and time per stage (from ledger/)
 
-Times sum successful stage calls including retries. Parallel calls overlap. Failed chains with no model are excluded.
+Times sum successful stage calls including retries. Parallel calls overlap. Failed calls are listed separately.
 
 | run | stage | model calls | wall time (sum of calls) | tokens in | tokens out | cost |
 |---|---|---|---|---|---|---|
@@ -98,6 +98,12 @@ Times sum successful stage calls including retries. Parallel calls overlap. Fail
 | Larkspur run 4 | audit | 3 | 13 s | 31499 | 2886 | $0.0000 |
 | Larkspur run 4 | change | 2 | 9 s | 13411 | 3445 | $0.0000 |
 
+### Failed stage calls without a model response (from ledger/)
+
+| run | stage | failed calls | sum of call times | recorded cost |
+|---|---|---|---|---|
+| Larkspur run 4 | examine | 5 | 107.9 min | $0.0000 |
+
 ### Per accepted change (from ledger/)
 
 Costs sum ledger charges for that order before the live row and across the whole order,
@@ -133,12 +139,26 @@ divides the cost of cached model readings by all delivery records, including rep
 
 ## Routing changes and their measured effect
 
-Hand-written; each figure is from `ledger/<run>.jsonl` (model, stage, call start and end) or the
-generated tables above, and each change is a commit in this repository.
+Use the run IDs above to find the corresponding `ledger/`, `events/` and `readings/` files.
+These are observations across builds. Provider availability, app code, discovery and traffic
+also changed. The ledger identifies the answering model and includes retry time in each stage
+call. It cannot isolate the time spent on each provider or explain every fallback.
 
-| when | change (commit) | why | measured effect |
-|---|---|---|---|
-| 16 Dec, before run 1 | Groq for discovery, examiner and change; Gemini for analyse, plan and builder; a rate limit parks the key for that model only (`fc889ea`, `8378ec9`, `3d96258`) | free tiers only; Groq meters each model separately, so one model's quota must not stop the others | run 1: discovery 13 s on Groq; builder 5 calls on gemini-3.5-flash, 55-418 s each |
-| 16 Dec 21:15 EAT, between runs 2 and 3 | gemini-3.5-flash first on every Gemini route (`f62e0ea`) | in run 2 the route still reached gemini-3.8-flash, which took 171 s for one discovery call and timed out at 90 s on others that evening | discovery 171 s (run 2) -> 9 s and 12 s (runs 3, 4); order -> 1.0.0 live 23.6 min (runs 1, 2) -> 11.2 and 16.4 min (runs 3, 4). The shorter build in runs 3 and 4 also had other changes behind it (`bb745f5`, `a5d0961`), so the gain is not this change alone |
-| 16 Dec 18:24 EAT, before run 1 | change orders patch `decide.py` on a fast route (Groq) instead of a full rebuild (`8a4216a`) | a change has to be live while the shift runs | change order -> new version live: 32 s, 13 s, 27 s, 47 s (runs 1-4) |
-| 19 Dec | the cohort's metered key first on every stage (builder and planner on a strong model, examiner on another family), free tiers behind it; spend capped at `HARNESS_TENX_BUDGET_USD` per 24 h (`5125028`) | the free tiers were slow on 18-19 Dec (gemini-3.5-flash 150-240 s per builder call, one timeout at 240 s in the 19 Dec contract check) | Larkspur run 1 (free tiers) against run 3 (key added at 21:01 EAT, after run 3's analyse call): implement 15.2 min over 7 calls -> 304 s over 6 calls ($0.83); order -> 1.0.0 live 40.4 min -> 17.3 min (run 1 includes an outage wait); gate 9/14 waived -> 19/21 passed (gate records in the checks repo). The $3 key ran out at 22:09 EAT during run 4's build; a 401 took it out of rotation at once and the rest fell back to the free tiers (`ledger/` rows for run 4 show the switch) |
+| Routing decision | Reason | Observed result |
+|---|---|---|
+| Start on free tiers, split examiner and builder work, and pause a rate-limited key per model (`fc889ea`, `3d96258`, `8378ec9`) | Keep other models available when a quota runs out. | In Halden run 1 Groq handled discovery in 13 s and examination in 86 s. The ledger has no separate measure of time saved by pausing keys. |
+| Audit checks separately (`b7ababf`) | Compare expected answers with an independent reading of the policy. | Halden run 1 added 3 audit calls taking 56 s in total. |
+| Prefer Gemini 3.5 Flash for the builder and allow Lite as a fallback (`f9cb31f`, `250d386`) | Keep building through slow responses and daily limits. | Halden run 1 used 3.5 Flash for all 5 builder calls, taking 55–418 s each. Halden run 4 used Lite for a decision rewrite. |
+| Patch decision code on the fast route (`8a4216a`) | Limit the wait for deliveries held during a live change. | Halden runs 1–4 reported changes live in 32, 13, 27 and 47 s. Only run 4 recorded a hold, lasting 11 s. |
+| Move Gemini 3.5 Flash ahead of 3.8 on the general route (`f62e0ea`) | The 3.8 follow-up call took 168 s of Halden run 2's 171 s discovery total. | Discovery took 9 s and 12 s in runs 3 and 4. Groq answered both calls in each run, so these runs do not measure the Gemini reorder directly. |
+| Extend planning and implementation timeouts (`f90501d`) | Give slower providers time to answer. | Larkspur run 2 still spent 25.0 min in builder calls, including 919 s on the call that returned via OpenRouter. It never reached release. |
+| Prefer the metered key for stage calls and the product reader, retaining free fallbacks (`5125028`, `77d10e8`) | Reduce long builder waits and use separate models for planning and checking. | Larkspur run 1 used 15.2 min of free builder calls and waived 9/14. Run 3 used 304 s of Sonnet calls at $0.8349 and passed 19/21. Its 292 Haiku readings cost $0.0403. |
+
+In Larkspur run 4, three Sonnet builder calls followed by three Gemini calls took 13.6 min
+in total and cost $0.5315, and the gate was waived at 2/16
+(`ledger/01a28fae-2598-768d-8f59-15bd0bcfec3f.jsonl`,
+`events/01a28fae-2598-768d-8f59-15bd0bcfec3f.jsonl`).
+
+The metered stage budget checks recorded spending over the previous 24 hours before a call
+(`src/harness/stages/router.py`). Concurrent calls can cross that threshold. Product reader
+charges are tracked separately. A recorded zero can also mean that no price was supplied.
