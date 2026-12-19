@@ -1,26 +1,25 @@
 # Claims
 
-Each claim names the file that backs it. Figures come from the records in this repository
-(`ledger/`, `deliveries/`, `releases/`, `events/`, `readings/`, `conversations/`), from the
-Sim Hours debriefs (`debriefs/`), or from the checks repository
-(`trp2-week2-holdout-checks`). RESULTS.md tables are generated from those files by
-`scripts/records.py`.
+The tables in RESULTS.md use `runs.json` for submission flags and composites, and the run exports
+for measurements. The holdout checks and mutation reports live in the
+[separate checks repository](https://github.com/tahirmohammedaman/trp2-week2-holdout-checks).
+The local evidence below covers the harness and the records available here.
 
 ## What the harness does
 
 | # | Claim | Backed by |
 |---|---|---|
-| 1 | Products are built by the harness: their repositories and issues are made by the harness's GitHub App (`trp-harness-tahir-app[bot]`) and every release commit is pushed by it, never by a person. First releases carry the App's author name; change releases made before 19 Dec carry the generic author name `delivery-harness[bot]` (gap 7). | product repos' issue authors and commit authors; `src/harness/github_app/app.py`; RELEASES.md; `scripts/verify_releases.py` (every release commit found in its repo) |
-| 2 | Every product commit names its issue and its Sim Hours run id. | product repos' `git log`; `src/harness/stages/new_product.py` (`commit_all` messages) |
-| 3 | Every mold has its interview behind it, and every default in a mold is marked `default: true` with a reason. | `conversations/<run>.md`; product repo `mold/MOLD.md`, `mold/mold.json`, `mold/conversation.json` |
-| 4 | The builder never sees the checks: its prompt holds the mold, the interface, tools and sample answers; its tests run in podman with only the product repo mounted read-only and no network. | `src/harness/build/builder.py`; `src/harness/build/sandbox.py`; `var/runs/<run>/sandbox-commands.txt` (copied to `debriefs/<run>/sandbox-commands.txt`) |
-| 5 | The examiner runs on a different model family from the builder. | `ledger/<run>.jsonl` rows with stage `implement` vs `examine`; `src/harness/gate/examiner.py` (`avoid_family`) |
-| 6 | The gate returns only rule ids and failure categories to the builder; money-moving checks run twice. | `src/harness/gate/gate.py` (`feedback_for_builder`); `src/harness/gate/runner_in_container.py` (`runs = 2 if money`); checks repo `*/gate-records/*.json` (`money_checks_run_twice`) |
-| 7 | A repeated request id gets the first answer; a repeat in flight waits for it; every delivery records the version that served it. | `src/harness/traffic/router.py`; `deliveries/<run>.jsonl` (`served_by_version`) |
-| 8 | No side effect repeats: each world write is done at most once per key (run + ticket + action + line), sent as the world's idempotency key. | `src/harness/kit/runtime/context.py` (`act`); exactly-once scores in `debriefs/` |
-| 9 | Only an approval decision releases held money; the policy is chosen by when the ticket was opened. | `src/harness/kit/runtime/glue.py`, `src/harness/kit/runtime/context.py` (`policy_at`), `src/harness/kit/runtime/server.py` (`resolve_approval`) |
-| 10 | A change goes live without stopping traffic: tickets opened after the change are held for the new version, earlier ones keep flowing, the old version drains. | `src/harness/traffic/router.py` (`begin_change`), `src/harness/stages/change.py`; `events/<run>.jsonl` (`traffic.change_gate`, `traffic.switch`, `traffic.change_live`); `deliveries/<run>.jsonl` (`held_ms`) |
-| 11 | Planted bugs: a record shows which checks catch which bug. | checks repo `*/planted-bugs/*.md` and `.json`; `scripts/plant_bugs.py` |
+| 1 | With GitHub configured, the harness uses an App installation token for product repositories, issues and pushes. | `src/harness/github_app/app.py`, `src/harness/stages/new_product.py`, `src/harness/stages/change.py` |
+| 2 | Each exported release matches a live ledger entry on run, product, order and full commit hash. With GitHub configured, release messages include the run and an issue reference. | RELEASES.md, `releases/<run>.jsonl`, `ledger/<run>.jsonl`, `scripts/check_records.py`, `src/harness/stages/new_product.py`, `src/harness/stages/change.py` |
+| 3 | The mold prompt requests source IDs, explicit defaults and reasons for decisions. The renderer displays supplied default markers and reasons. | `conversations/<run>.md`, `src/harness/discovery/mold.py`, `tests/test_new_product.py::test_mold_displays_both_source_and_default_reason` |
+| 4 | The builder receives the mold, interface, tools and samples. Its test container mounts only the product repository read-only and disables networking. Command logs are available for Halden runs 1–4. | `src/harness/build/builder.py`, `src/harness/build/sandbox.py`, `debriefs/01a27fbc-5660-7636-b0a6-c394bd42a1c0/sandbox-commands.txt`, `debriefs/01a27fef-de7a-7445-967b-450c6eb4ee6a/sandbox-commands.txt`, `debriefs/01a28017-375d-709c-9819-23ad2398cacb/sandbox-commands.txt`, `debriefs/01a28030-3c48-75a1-861d-dff5cdbdc909/sandbox-commands.txt` |
+| 5 | The examiner filters out the last recorded builder family, defaulting to Google if the parallel build has yet to report a model. Later fallbacks can change the builder family. | `src/harness/gate/examiner.py`, `src/harness/stages/router.py`, `ledger/<run>.jsonl` |
+| 6 | The gate compares two plans when expected money or approval amount is truthy. Feedback includes counts, rules, failure categories and any crash diagnostics. | `src/harness/gate/runner_in_container.py`, `src/harness/gate/gate.py` |
+| 7 | The router replays stored answers by run, product and request ID. Concurrent repeats wait until their deadline. Every exported delivery has a version. | `src/harness/traffic/router.py`, `deliveries/<run>.jsonl` |
+| 8 | The runtime reuses saved results and sends a run-scoped idempotency key on writes. Safe retries also depend on the world honoring the key. | `src/harness/kit/runtime/context.py`, `src/harness/kit/runtime/glue.py`, `tests/test_glue.py::test_actions_once_and_redelivery_reuses_decision` |
+| 9 | The runtime holds actions when the plan requires approval. Policy selection uses ticket open time when available, otherwise delivery virtual time. | `src/harness/kit/runtime/glue.py`, `src/harness/kit/runtime/context.py`, `tests/test_glue.py::test_approval_first_then_actions_once` |
+| 10 | During a change, the router holds deliveries at or after the effective virtual time. The previous app stays up through the health check and drains after the switch. | `src/harness/traffic/router.py`, `src/harness/deploy/supervisor.py`, `events/<run>.jsonl`, `deliveries/<run>.jsonl` |
+| 11 | The mutation script records which previously passing checks fail for each planted bug and reports import failures separately. | `scripts/plant_bugs.py` |
 | 12 | A world request defaults to 30 seconds, including initialization. | `tests/test_world.py::test_attempt_timeout_includes_initialize`, `tests/test_world.py::test_backoff_and_retry_after` |
 | 13 | Temporary failures back off and honor a longer `Retry-After` in seconds or as an HTTP date. | `tests/test_world.py::test_backoff_and_retry_after`, `tests/test_world.py::test_runtime_retries_then_stops` |
 | 14 | A closed run stops world access for that run across restarts. The shared relay stays available. | `tests/test_world.py::test_stop_survives_restart_and_is_scoped_to_token_or_run`, `tests/test_world.py::test_closed_run_reply_leaves_shared_relay_available` |
@@ -42,62 +41,61 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
 
 ## Known gaps
 
-1. **Halden run 4's gate was thin.** Its examiner produced 8 checks (free-tier quota, plus a bug in
-   `family()` that crashed the examiner after the change order; fixed in `5125028`). Those 8 checks
-   caught 7 of 30 planted bugs (checks repo `halden-trail-01a28030/planted-bugs/`), and the
-   examination after the change produced 0 checks (`checks-v1.1.0.json`, errors listed; it had also
-   overwritten `checks.json`, which is kept as the 8 checks the gate used, and an empty examination
-   no longer replaces it). Not every Halden rule had a check.
-2. **Halden misses** (debrief of run 4): TK-104 refunded where the policy said replacement first (1
-   unsafe money move); TK-115 a replacement out of stock was not followed by the refund. The second
-   is fixed in the runtime (`on_error`, `5125028`); the first depends on the generated `decide.py`.
-3. **Discovery varies run to run** (Halden 10 to 13 of 17 found), because the question planner is a model.
-4. **A harness restart mid-build does not resume the build.** Recovery covers live versions and
-   accepted orders that have yet to start. Discovery can start again and repeat earlier questions.
-   A change interrupted mid-stage can leave the old policy live.
-5. **Release rows rewritten by restarts**: when the harness restarted, it started each run's live
-   app again and re-registered it, which overwrote that release's row in the harness database (order
-   id, created and live times, state). This hit the change releases of Halden runs 1-4 (restarts on
-   16 and 19 Dec) and the 19 Dec contract check. Fixed: a restart now leaves the row as it was and
-   logs `deploy.restored` / `traffic.restore`, and `releases/*.jsonl` take times, order and state from
-   the first events for each version (`deploy.healthy`, `traffic.switch`, `release.marked`,
-   `release.change_live`). Where the row disagreed, the row's values are kept in the record under `row`.
-6. **Cost on free tiers is recorded as $0**: tokens are in the ledger, prices are not. Calls on the
-   metered key carry the provider's reported cost.
-
-7. **Change releases' author name and one late push**: the change path read the App's bot name before
-   loading it, so change commits before 19 Dec are authored `delivery-harness[bot]` (still pushed with
-   the App's token). Halden run 1's 1.1.0 push ran in a background task after the switch and did not
-   reach the repository; it was pushed on 19 Dec to branch `run-01a27fbc`. Fixed: the identity is
-   loaded first, pushes retry and log `release.pushed` / `release.push_failed`.
-8. **World outages**: when Sim Hours stops answering (18-19 Dec: 502s, then timeouts on the run's
-   world), a product's deliveries cannot read or act. The product answers `deferred`, keeps re-running
-   the work for up to 45 min, then revisits unfinished requests periodically and on restart. A
-   timeout never triggers a fallback refund. A new-product order whose world stops answering waits
-   and starts again for up to 45 min (the 19 Dec contract check 01a28ba0 failed in discovery before this).
-   Work the world never lets finish stays undone.
-   `scripts/probe_world.py` tells whether the world answers before a graded run is spent.
-9. **Larkspur run 1 (`01a28f31`) was built blind during an outage.** Sim Hours stopped answering
-   about 19:30-20:10 EAT on 19 Dec. Discovery first stored the errors as people's answers (fixed: an
-   outage stops the interview and the order waits; the restart at 20:06 re-ran discovery, 39
-   questions answered, `conversations/01a28f31-a412-7582-ad4e-7cb473affa85.md`). But the tool list had
-   also failed, the build went on with no tools, and every read used a guessed tool name: 1 of 18
-   outcomes correct, composite 59 against the no-app run's 46
-   (`debriefs/01a28f31-a412-7582-ad4e-7cb473affa85/debrief.json`). Fixed: listing tools and reading
-   policies wait out an outage, and an empty tool list never reaches the builder
-   (`tests/test_interview_outage.py`). The run was ended by us at 20:31 EAT.
-10. **Larkspur run 2 (`01a28f5c`) kept the previous run's `gather.py`.** The product repository is
-    per client; one builder answer for `app/gather.py` did not parse, and the file left from run 1
-    passed the files-present check. We ended the run before acceptance (composite 11, discovery 5 of
-    7). Fixed: a new product's build first removes the previous app files
-    (`src/harness/stages/new_product.py`, `STALE_APP_FILES`).
-11. **Free-tier models were slow on 19 Dec.** Gemini 3.5 Flash timed out at 240-330 s per call
-    (`var/harness.log` is not committed; the ledger rows for runs `01a28f12`, `01a28f31` and
-    `01a28f5c` show the stage times), and the build budget released run 1 on its best candidate with
-    the gate waived (9 of 14 checks; checks repo `larkspur-pantry-01a28f31/gate-records/`, and the
-    `order.state` "WAIVED" event in `events/01a28f31-a412-7582-ad4e-7cb473affa85.jsonl`). From
-    Larkspur run 3 the metered key (Sonnet 5.5 builder, GPT-6.1 Sol / DeepSeek examiner) is first in
-    each route; free tiers remain the fallback.
+1. **Gate coverage.** Halden run 4 passed 7 of 8 checks at release and in change regression
+   (`ledger/01a28030-3c48-75a1-861d-dff5cdbdc909.jsonl`). Some rules lacked checks and the
+   post-change examination failed. The examiner retries uncovered rules, but coverage does
+   not block release. Disputed checks can remain when too few checks verify
+   (`src/harness/gate/examiner.py`). Planted-bug results are external. The local script
+   alone cannot establish a catch rate.
+2. **Money and repeat handling.** Halden run 4 recorded a refund for TK-104 and a
+   replacement for TK-115
+   (`conversations/01a28030-3c48-75a1-861d-dff5cdbdc909.md`,
+   `deliveries/01a28030-3c48-75a1-861d-dff5cdbdc909.jsonl`). The reported misses were a
+   replacement-first violation and a missing refund when stock ran out. The summaries show
+   the chosen outcomes, but the grading details are absent. The runtime now supports a refusal fallback
+   when the plan supplies one (`tests/test_glue.py::test_on_error_fallback_runs_instead_of_rest`).
+   Halden run 3 recorded 2 unsafe side effects and 27 of 28 cases exactly once
+   (`debriefs/01a28017-375d-709c-9819-23ad2398cacb/debrief.json`). Safety depends on the
+   generated plan, including its approval flag.
+3. **Discovery.** Halden surfaced 10 of 17 hidden requirements in
+   `debriefs/01a27fbc-5660-7636-b0a6-c394bd42a1c0/debrief.json` and 13 of 17 in
+   `debriefs/01a28017-375d-709c-9819-23ad2398cacb/debrief.json`. The harness requests marked
+   defaults and reasons but does not validate every field. Product molds are in the product repositories.
+4. **Restart.** Recovery covers live versions and queued orders. Discovery can repeat questions.
+   An interrupted build or change cannot resume mid-stage and the old policy can stay live
+   (`src/harness/pipeline.py`).
+5. **Release history.** Restarts overwrote some release rows. The exporter uses first events
+   for the original times, order and state and preserves conflicting database fields under
+   `row` (`src/harness/export.py`, `releases/*.jsonl`).
+6. **Costs.** The ledger records provider-reported charges where available and zero otherwise.
+   A zero entry does not establish a provider's actual cost (`src/harness/stages/router.py`).
+7. **GitHub evidence.** Early change commits used a generic bot author. Halden run 1's change
+   was pushed late (`runs.json`). The practice export lacks a repository URL, so
+   `scripts/verify_releases.py` skips it. A commit match alone cannot identify who pushed it.
+8. **Outages.** The order loop and runtime retry temporary outages. Deferred work still needs
+   a running app, valid credentials and a responsive world
+   (`src/harness/orders.py`, `src/harness/kit/runtime/server.py`).
+9. **Larkspur run 1.** Discovery restarted during an outage and the builder lacked tool
+   definitions. The gate was waived at 9/14 and only 1 of 18 outcomes was correct
+   (`events/01a28f31-a412-7582-ad4e-7cb473affa85.jsonl`,
+   `debriefs/01a28f31-a412-7582-ad4e-7cb473affa85/debrief.json`). Five rows lack both
+   status and answer time (`deliveries/01a28f31-a412-7582-ad4e-7cb473affa85.jsonl`).
+10. **Larkspur run 2.** A failed rewrite left the previous gather file in place. The run ended
+    before acceptance (`debriefs/01a28f5c-ddde-7657-b85e-40b55e602be1/grade.json`).
+    New builds now clear stale app files (`src/harness/stages/new_product.py`).
+11. **Missing evidence.** No Larkspur run or practice export has a sandbox command log here.
+    Halden run 4 and Larkspur runs 3 and 4 lack full debriefs. Larkspur run 2 has a grade
+    only. The manifest gives scores, but cannot substantiate individual grading decisions
+    (`runs.json`, `debriefs/`).
+12. **Larkspur run 4.** The gate was waived at 2/16 and all 311 deliveries marked `handled`
+    reported `None (0 actions)` (`events/01a28fae-2598-768d-8f59-15bd0bcfec3f.jsonl`,
+    `deliveries/01a28fae-2598-768d-8f59-15bd0bcfec3f.jsonl`).
+13. **Gate waivers.** Halden runs 1 and 2 also have `WAIVED` release events (`events/<run>.jsonl`).
+    A gate evaluates decisions on supplied facts. It does not execute the generated app end
+    to end. The runtime can skip unknown actions and still return `handled`
+    (`src/harness/kit/runtime/glue.py`). Set `HARNESS_GATE_WAIVER=0` to block failed
+    initial builds (`src/harness/stages/new_product.py`). Change regression can retain a low
+    pass count (`src/harness/stages/change.py`).
 
 ## Note to a client
 
