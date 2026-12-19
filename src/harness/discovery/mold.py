@@ -49,7 +49,10 @@ provided runtime (see RUNTIME). You fix the interface between the parts below:
   decide.py  : def decide(facts, reading, policy) -> plan       (PURE: no I/O, no clock, no randomness)
   runtime    : provided; runs gather -> reads the customer text -> decide -> executes plan["actions"] via action_tools,
                behind an approval when plan["approval"]["required"]
-Output ONE JSON object:
+Output ONE compact JSON object. Put action_tools and reading_schema first. Use short descriptions and
+reuse definitions for repeated action shapes. Keep all sections together under 6000 output tokens.
+Use the SAMPLE_RESPONSES to define facts, including any verified id_formed_from lookup and the
+item name, kind, quantity and unit price in minor units when orders have priced lines.
 - "facts_schema": JSON Schema of `facts` (everything decide needs: ids, dates as ISO strings, amounts in minor units,
    flags, counts, the delivery's virtual_now, the ticket's opened_at). Flat and explicit; every field documented.
 - "reading_schema": JSON Schema of what a model reads from customer text (enums only, plus confidence 0-1 and
@@ -91,12 +94,52 @@ async def make_mold(*, order: dict, log_rows: list[dict], policy_text: str, tool
     return mold
 
 
-async def make_plan(*, mold: dict, tools: list[dict], runtime_doc: str, samples: dict, order: dict, product_id: str) -> dict:
+def _interface_errors(plan, tools: list[dict]) -> list[str]:
+    """Check the pieces consumed by the reader, builder and runtime before generating code."""
+    if not isinstance(plan, dict):
+        return ["interface object"]
+    errors = []
+    for key in ("facts_schema", "reading_schema", "plan_schema"):
+        schema = plan.get(key)
+        props = schema.get("properties") if isinstance(schema, dict) else None
+        if not isinstance(props, dict) or not props or (key == "plan_schema" and not {"outcome", "actions"} <= props.keys()):
+            errors.append(key)
+    actions = plan.get("action_tools")
+    if not isinstance(actions, dict) or not actions:
+        return errors + ["action_tools"]
+    required = {t["name"]: set((t.get("inputSchema") or {}).get("required") or []) - {"idempotency_key"}
+                for t in tools if t.get("name")}
+    for name, spec in actions.items():
+        if not name or not isinstance(spec, dict):
+            errors.append("action_tools")
+            break
+        tool, args = spec.get("tool"), spec.get("args")
+        if not isinstance(tool, str) or tool not in required or not isinstance(args, dict):
+            errors.append(f"action_tools.{name} (use a listed tool and args object)")
+        elif missing := required[tool] - args.keys():
+            errors.append(f"action_tools.{name} (missing args {sorted(missing)})")
+    return errors
+
+
+async def make_plan(*, mold: dict, tools: list[dict], runtime_doc: str, samples: dict, order: dict, product_id: str,
+                    strict_plans: bool = False) -> dict:
     tool_summ = [{"name": t.get("name"), "description": t.get("description"), "input": t.get("inputSchema")} for t in tools]
     user = json.dumps({"MOLD": mold, "TOOLS": tool_summ, "RUNTIME": runtime_doc, "SAMPLE_RESPONSES": samples}, indent=1)
-    sc = await call_stage("plan", PLAN_SYSTEM, user, run_id=order["run_id"], product_id=product_id,
-                          order_id=order["order_id"], max_tokens=16000, note="interface + issues")
-    plan = sc.result.data
+    for attempt in range(2):
+        sc = await call_stage("plan", PLAN_SYSTEM, user, run_id=order["run_id"], product_id=product_id,
+                              order_id=order["order_id"], max_tokens=16000,
+                              note="compact interface retry" if attempt else "interface + issues")
+        plan = sc.result.data
+        if not strict_plans:
+            break
+        errors = _interface_errors(plan, tools)
+        if not errors:
+            return plan
+        problem = "Missing or invalid interface sections: " + ", ".join(errors)
+        if attempt:
+            raise RuntimeError(problem)
+        user += ("\n" + problem + ". Regenerate the entire interface in under 4000 tokens. "
+                 "Use flat schemas with properties, no long descriptions or repeated examples.")
     if not isinstance(plan, dict) or "facts_schema" not in plan:
         raise RuntimeError("plan stage did not return an interface")
     return plan

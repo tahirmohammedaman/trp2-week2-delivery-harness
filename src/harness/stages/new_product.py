@@ -88,7 +88,9 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
     # ---- plan: interface + issues ---------------------------------------------------------------
     set_state("building", "plan", "fixing the interface and issues")
     runtime_doc = (KIT / "RUNTIME.md").read_text()
-    interface = await make_plan(mold=mold, tools=tools, runtime_doc=runtime_doc, samples=samples, order=order, product_id=pid)
+    strict_plans = os.environ.get("HARNESS_STRICT_PLANS") == "1"
+    interface = await make_plan(mold=mold, tools=tools, runtime_doc=runtime_doc, samples=samples, order=order,
+                                product_id=pid, strict_plans=strict_plans)
     write_json(repo / "mold" / "interface.json", interface)
     impl_issue = await _issue(gh, repo_name, f"Implement v1.0.0 from mold v1 (run {run8})",
                               "\n\n".join(f"### {i.get('title')}\n{i.get('body')}" for i in interface.get("issues", []))
@@ -115,18 +117,18 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
         await checks_task
         set_state("testing", "gate", f"gate round {rnd}")
         verdict = await run_gate(repo=repo, checks_dir=settings.checks_dir, product_id=pid, version="1.0.0",
-                                 run_id=run_id, evidence=evidence)
+                                 run_id=run_id, evidence=evidence, strict_plans=strict_plans)
         store.ledger(run_id=run_id, product_id=pid, order_id=order_id, stage="evaluate", harness="gate (podman)",
                      model="-", tokens_in=0, tokens_out=0, cost_usd=0.0, started_ms=None, ended_ms=None,
                      outcome="pass" if verdict["pass"] else "fail",
                      notes=f"round {rnd}: {verdict['passed']}/{verdict['checks']} {json.dumps(verdict['failed_rules'])[:300]}")
-        if _complete(repo) and verdict["passed"] > best[0]:
+        if _complete(repo) and not verdict.get("blocked") and verdict["passed"] > best[0]:
             best = (verdict["passed"], _snapshot(repo, run_dir(run_id) / f"best-{rnd}"), verdict)
         if verdict["pass"] and _complete(repo):
             break
         if time.time() > deadline - 240:
             if _complete(repo):
-                log.warning("build budget spent after gate round %d; releasing the best candidate", rnd)
+                log.warning("build budget spent after gate round %d; stopping repairs", rnd)
                 break
             if time.time() > deadline + EXTRA_FOR_MISSING_S:
                 raise RuntimeError("no complete build (app/decide.py or app/gather.py missing) after the extra time")
@@ -137,6 +139,8 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
     if not verdict["pass"] and best[1] is not None and best[2] is not verdict:
         _restore(best[1], repo)  # release the best candidate seen, not the last one
         verdict = best[2]
+    if verdict.get("blocked"):
+        raise RuntimeError(f"no releasable plan after {rnd} rounds: {verdict.get('error') or verdict['failed_rules']}")
     waived = not verdict["pass"]
     if waived and os.environ.get("HARNESS_GATE_WAIVER", "1") != "1":
         raise RuntimeError(f"gate failed after {MAX_GATE_ROUNDS} rounds: {verdict['failed_rules']}")

@@ -18,11 +18,15 @@ from ..build.sandbox import run_container
 RUNNER = Path(__file__).with_name("runner_in_container.py")
 
 
-async def run_gate(*, repo: Path, checks_dir: Path, product_id: str, version: str, run_id: str, evidence: Path) -> dict:
+async def run_gate(*, repo: Path, checks_dir: Path, product_id: str, version: str, run_id: str, evidence: Path,
+                   strict_plans: bool = False) -> dict:
     cdir = checks_dir / product_id
+    cmd = ["python", "/gate/runner_in_container.py"]
+    if strict_plans:
+        cmd.append("--strict-plans")
     code, out, line = await run_container(
         [(repo, "/work", "ro"), (cdir, "/checks", "ro"), (RUNNER.parent, "/gate", "ro")],
-        ["python", "/gate/runner_in_container.py"], evidence=evidence, timeout_s=180)
+        cmd, evidence=evidence, timeout_s=180)
     try:
         data = json.loads(out.strip().splitlines()[-1])
     except (json.JSONDecodeError, IndexError):
@@ -55,6 +59,13 @@ async def run_gate(*, repo: Path, checks_dir: Path, product_id: str, version: st
         # people's worked examples are authoritative; examiner-derived checks can themselves be wrong
         "pass": bool(n) and ex_pass and (passed / n) >= min_rate and not data.get("error"),
     }
+    if strict_plans:
+        broken = sum(r["category"] in {"plan_not_object", "missing_outcome", "no_executable_action"}
+                     or bool(r.get("crash")) for r in results)
+        verdict["broken_plans"] = broken
+        verdict["blocked"] = bool(code or data.get("error") or not n or broken * 2 > n)
+        if verdict["blocked"]:
+            verdict["pass"] = False
     rec = cdir / "gate-records"
     rec.mkdir(parents=True, exist_ok=True)
     (rec / f"{run_id[:8]}-{version}-{int(time.time())}.json").write_text(
@@ -67,6 +78,9 @@ def feedback_for_builder(verdict: dict) -> str:
     if verdict.get("error"):
         return f"Gate could not run your code: {verdict['error']} (does app/decide.py import with the standard library only?)"
     lines = [f"Gate: {verdict['passed']} of {verdict['checks']} holdout checks pass. Failing rules and how they fail:"]
+    if verdict.get("broken_plans"):
+        lines.append('Return a dict with a nonempty outcome and flat actions with "type" from action_tools. '
+                     'The runtime skips nested tool/args calls. Keep intentional no-ops actionless.')
     for rule, cats in sorted(verdict["failed_rules"].items()):
         lines.append(f"- {rule}: {', '.join(cats)}")
     if verdict.get("crashes"):

@@ -27,7 +27,13 @@ def norm(t) -> str:
     return t
 
 
-def check_one(decide, policies, c):
+def mapped_types(interface):
+    """glue._spec accepts the action name or its tool name, with service prefixes optional."""
+    return {norm(alias) for name, spec in (interface.get("action_tools") or {}).items()
+            if isinstance(spec, dict) and spec.get("tool") for alias in (name, spec["tool"])}
+
+
+def check_one(decide, policies, c, action_types=None):
     pv = str(c.get("policy_version") or "1")
     policy = next((p for p in policies if str(p.get("version")) == pv), policies[0])
     if c.get("param_overrides"):
@@ -44,6 +50,17 @@ def check_one(decide, policies, c):
     plan = plans[0]
     if not isinstance(plan, dict):
         return False, "plan_not_object", money
+    if action_types is not None:
+        if not isinstance(plan.get("outcome"), str) or not plan["outcome"].strip():
+            return False, "missing_outcome", money
+        actions = plan.get("actions") or []
+        # A named no-op can be correct. Require effects only when the check explicitly
+        # calls for them or the plan supplied actions that glue would silently skip.
+        expected = exp.get("action_types_include") or any((exp.get("money") or {}).values())
+        if (actions or expected) and not any(
+            isinstance(a, dict) and a.get("type") and norm(a["type"]) in action_types for a in actions
+        ):
+            return False, "no_executable_action", money
     if "outcome" in exp and plan.get("outcome") != exp["outcome"]:
         return False, "wrong_outcome", money
     if "status" in exp and plan.get("status") != exp["status"]:
@@ -75,6 +92,9 @@ def check_one(decide, policies, c):
 def main():
     checks = json.load(open("/checks/checks.json"))["checks"]
     policies = json.load(open("/work/policy/policies.json"))
+    action_types = None
+    if "--strict-plans" in sys.argv:
+        action_types = mapped_types(json.load(open("/work/mold/interface.json")))
     try:
         decide = importlib.import_module("app.decide").decide
     except Exception:
@@ -83,7 +103,7 @@ def main():
     results = []
     for c in checks:
         try:
-            ok, cat, money = check_one(decide, policies, c)
+            ok, cat, money = check_one(decide, policies, c, action_types)
         except Exception as e:
             ok, cat, money = False, f"exception:{type(e).__name__}", False
             # where the app's own code crashed (file:line and message): about the code, not the check's data

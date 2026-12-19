@@ -21,6 +21,12 @@ Podman containers. Set `HARNESS_CHECKS_DIR` to the checkout of
 [the holdout checks](https://github.com/tahirmohammedaman/trp2-week2-holdout-checks) outside the
 product repositories. To block initial releases after a failed gate, set `HARNESS_GATE_WAIVER=0`.
 
+For a new build, `HARNESS_STRICT_PLANS=1` retries an incomplete interface once and stops if it
+still lacks required schemas or valid tool mappings. It also prevents waivers when the gate cannot
+run, has no checks, or more than half the checks crash or produce invalid plans. The gate checks
+for a named outcome and a mapped action when actions are supplied or explicitly expected.
+This option defaults to off and leaves live change orders alone.
+
 ```sh
 cp .env.example .env
 chmod 600 .env
