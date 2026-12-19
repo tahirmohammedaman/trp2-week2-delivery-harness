@@ -18,7 +18,7 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
 | 6 | The gate returns only rule ids and failure categories to the builder; money-moving checks run twice. | `src/harness/gate/gate.py` (`feedback_for_builder`); `src/harness/gate/runner_in_container.py` (`runs = 2 if money`); checks repo `*/gate-records/*.json` (`money_checks_run_twice`) |
 | 7 | A repeated request id gets the first answer; a repeat in flight waits for it; every delivery records the version that served it. | `src/harness/traffic/router.py`; `deliveries/<run>.jsonl` (`served_by_version`) |
 | 8 | No side effect repeats: each world write is done at most once per key (run + ticket + action + line), sent as the world's idempotency key. | `src/harness/kit/runtime/context.py` (`act`); exactly-once scores in `debriefs/` |
-| 9 | Only an approval decision releases held money; the policy is chosen by when the ticket was opened. | `src/harness/kit/runtime/glue.py`, `context.py` (`policy_at`), `server.py` (`resolve_approval`) |
+| 9 | Only an approval decision releases held money; the policy is chosen by when the ticket was opened. | `src/harness/kit/runtime/glue.py`, `src/harness/kit/runtime/context.py` (`policy_at`), `src/harness/kit/runtime/server.py` (`resolve_approval`) |
 | 10 | A change goes live without stopping traffic: tickets opened after the change are held for the new version, earlier ones keep flowing, the old version drains. | `src/harness/traffic/router.py` (`begin_change`), `src/harness/stages/change.py`; `events/<run>.jsonl` (`traffic.change_gate`, `traffic.switch`, `traffic.change_live`); `deliveries/<run>.jsonl` (`held_ms`) |
 | 11 | Planted bugs: a record shows which checks catch which bug. | checks repo `*/planted-bugs/*.md` and `.json`; `scripts/plant_bugs.py` |
 | 12 | A world request defaults to 30 seconds, including initialization. | `tests/test_world.py::test_attempt_timeout_includes_initialize`, `tests/test_world.py::test_backoff_and_retry_after` |
@@ -28,6 +28,17 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
 | 16 | A restart restores the gate and starts the queued change while skipping a build already underway and an expired run. | `tests/test_recovery.py::test_restart_replays_missing_handoff_after_change_gate` |
 | 17 | The router retries a failed handoff and preserves the first answer. | `tests/test_recovery.py::test_failed_local_handoff_is_retried_and_first_answer_is_stable` |
 | 18 | A deferred ticket can finish after an outage and restart with one refund. | `tests/test_glue.py::test_deferred_delivery_finishes_ticket_once_after_outage_and_restart`, `tests/test_glue.py::test_deadline_does_not_cancel_background_ticket_update` |
+| 19 | A timeout or server error after retries stops the interview without saving the error as an answer. | `tests/test_interview_outage.py::test_outage_raises_and_stores_nothing`, `tests/test_interview_outage.py::test_server_error_after_retries_is_an_outage` |
+| 20 | Discovery records a refusal as an answer. | `tests/test_interview_outage.py::test_refusal_is_still_recorded` |
+| 21 | A tool listing outage stops discovery. An empty factory list makes the order wait and retry before building. | `tests/test_interview_outage.py::test_capture_tools_outage_raises`, `tests/test_interview_outage.py::test_order_waits_for_factory_tools_before_continuing` |
+| 22 | A refusal on the app token leaves the factory tool list available. | `tests/test_interview_outage.py::test_capture_tools_app_refusal_is_kept` |
+| 23 | An outage during either policy listing or a policy read stops discovery for retry. | `tests/test_interview_outage.py::test_policy_outage_stops_discovery` |
+| 24 | On restart, new products interrupted during discovery or while waiting for the world begin discovery again. | `tests/test_recovery.py::test_restart_starts_new_product_discovery_again` |
+| 25 | A new product removes the previous build's gather, decide, handlers and decision test files from the client repository before calling the builder. | `tests/test_new_product.py::test_new_product_removes_previous_app_before_build` |
+| 26 | A practice probe can derive a subscription ID from an order ID and show the builder how it did so. | `tests/test_samples.py::test_practice_tries_sibling_first_and_explains_it_before_harvesting` |
+| 27 | Sampling earlier traffic keeps up to three distinct answer shapes per tool from the same client's previous products. | `tests/test_samples.py::test_observed_samples_keep_three_distinct_shapes_per_tool` |
+| 28 | Live sibling probes skip writes and reads that already have a successful sample. | `tests/test_samples.py::test_live_probe_only_fills_missing_reads_and_counts_successes` |
+| 29 | Closing a run stops live sibling probes. | `tests/test_samples.py::test_live_probe_stops_immediately_on_closed_run` |
 
 ## Known gaps
 
@@ -42,7 +53,8 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
    is fixed in the runtime (`on_error`, `5125028`); the first depends on the generated `decide.py`.
 3. **Discovery varies run to run** (Halden 10 to 13 of 17 found), because the question planner is a model.
 4. **A harness restart mid-build does not resume the build.** Recovery covers live versions and
-   accepted orders that have yet to start. A change interrupted mid-stage can leave the old policy live.
+   accepted orders that have yet to start. Discovery can start again and repeat earlier questions.
+   A change interrupted mid-stage can leave the old policy live.
 5. **Release rows rewritten by restarts**: when the harness restarted, it started each run's live
    app again and re-registered it, which overwrote that release's row in the harness database (order
    id, created and live times, state). This hit the change releases of Halden runs 1-4 (restarts on

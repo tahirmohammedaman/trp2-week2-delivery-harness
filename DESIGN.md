@@ -52,6 +52,13 @@ tried in order, each a free tier or the cohort's metered key, with per-stage tim
 call writes a ledger row (stage, harness, model, tokens, cost, start, end, outcome, commit). Why the
 routes look as they do, and each change with its measured effect, is in RESULTS.md.
 
+Before planning, `common.py` samples reads on the practice copy. For a tool without a successful
+sample, `new_product.py` adds up to three distinct answer shapes from the same client's earlier
+products. For a read still missing a sample, `probe_live_siblings` tries the app token if the tool
+takes a single required entity ID. Both probes can derive a subscription ID like `LRS-1` from an
+order ID like `LRO-1`. A successful sample records the substitution in `id_formed_from`. The probes
+skip tools whose schema includes `idempotency_key`, the marker for a write.
+
 - **Plan** fixes the interface between the parts: `facts_schema`, `reading_schema`, `plan_schema`
   and `action_tools` (each plan action type -> one world tool, its arguments and an idempotency key
   recipe from stable ids).
@@ -109,9 +116,22 @@ The shared relay stays available for other runs. After a relay 401, `frontdoor/r
 
 `frontdoor/dispatch.py` saves an order before scheduling its build. On restart, `pipeline.py`
 reinstates queued change gates, restores live apps and starts accepted orders that have yet to enter
-a stage, provided access is still valid. An interrupted interview, build or change cannot resume
-mid-stage. The previous policy can remain live. During an outage, `orders.py` can restart the
-whole new-product pipeline even if only `mark_build_complete` failed.
+a stage, provided access is still valid. A new product interrupted in discovery or waiting for the
+world starts discovery again. It can repeat questions. An interrupted build or change cannot resume
+mid-stage, so the previous policy can remain live.
+
+During an outage in Larkspur run 1, the builder had no tool list and guessed the tool names.
+In `discovery/interview.py`, a timeout or server error after retries stops the interview without
+saving the error as an answer. A person's refusal is still recorded. The same outages during
+`tools/list` in `world/client.py` or `policy_list` and `policy_read` in `stages/common.py` stop
+discovery. The build requires a nonempty factory tool list even if the app token is refused before
+the shift. `orders.py` waits and retries the new-product pipeline for up to 45 minutes by default.
+It can restart the whole pipeline even if only `mark_build_complete` failed.
+
+Larkspur run 2 kept run 1's `app/gather.py` when the builder's replacement failed to parse.
+The repository belongs to the client across runs. After preparing it and before committing the
+mold, `stages/new_product.py` removes `app/gather.py`, `app/decide.py`, `app/handlers.py` and
+`tests/test_decide.py`. The builder can then detect a missing file and try writing it again.
 
 `traffic/router.py` retries deliveries the local app never acknowledged. Once the app accepts one,
 `kit/runtime/server.py` can answer `deferred` at the deadline and keep working. After 45 minutes

@@ -37,6 +37,7 @@ Other commands:
 uv run pytest -q                                          # harness and runtime tests
 uv run python scripts/rehearse.py                         # whole run against the local mock world
 ./scripts/after_run.sh RUN_ID "LABEL" SCENARIO [COMPOSITE] # export, update runs.json, rebuild tables and verify releases
+uv run python scripts/check_records.py                    # compare exports, tables and local CLAIMS.md paths (read-only)
 uv run python -m harness.export --run RUN_ID              # write ledger/, conversations/, deliveries/ ... for a run
 uv run python scripts/records.py                          # RELEASES.md and the measured tables in RESULTS.md
 uv run python scripts/plant_bugs.py PRODUCT_ID            # plant bugs in a release, record which checks catch them
