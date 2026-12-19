@@ -6,13 +6,23 @@ import json
 from pathlib import Path
 
 from ..config import redact, settings
-from .mcp_http import McpHttpClient
+from .mcp_http import Access, McpHttpClient, McpStopped
 
 
 def run_dir(run_id: str) -> Path:
+    if not run_id or Path(run_id).name != run_id or run_id == "..":
+        raise ValueError("invalid run id")
     d = settings.var_dir / "runs" / run_id
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def mark_closed(run_id: str) -> None:
+    (run_dir(run_id) / "closed").touch()
+
+
+def world_access(run_id: str, world: dict, key: str = "app_token") -> Access:
+    return Access(world.get(key) or "", run_dir(run_id), world.get("expires_at"))
 
 
 class World:
@@ -21,13 +31,15 @@ class World:
         self.world = world
         self.mcp_url = str(world.get("mcp_url") or "")
         self.live = self.mcp_url.startswith("https://")
-        self.factory = McpHttpClient(self.mcp_url, world.get("factory_token", ""), timeout_s=60, name="harness-factory")
+        self.factory = McpHttpClient(self.mcp_url, world.get("factory_token", ""), name="harness-factory",
+                                     access=world_access(run_id, world, "factory_token"))
         self._app: McpHttpClient | None = None
 
     @property
     def app(self) -> McpHttpClient:
         if self._app is None:
-            self._app = McpHttpClient(self.mcp_url, self.world.get("app_token", ""), timeout_s=30, name="harness-app")
+            self._app = McpHttpClient(self.mcp_url, self.world.get("app_token", ""), name="harness-app",
+                                      access=world_access(self.run_id, self.world))
         return self._app
 
     async def capture_tools(self) -> dict:
@@ -37,6 +49,8 @@ class World:
             try:
                 tools = await client.list_tools()
                 out[name] = tools
+            except McpStopped:
+                raise
             except Exception as e:  # app token may be refused before the shift
                 out[name] = {"error": str(e)}
         (run_dir(self.run_id) / "tools.json").write_text(json.dumps(redact(out), indent=1))

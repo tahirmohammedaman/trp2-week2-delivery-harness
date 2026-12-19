@@ -10,12 +10,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import random
 from typing import Awaitable, Callable
 
 from ..config import redact, settings
 from ..store import now_ms
-from ..world.mcp_http import McpError, McpHttpClient, McpTransportError
+from ..world.client import mark_closed
+from ..world.mcp_http import McpError, McpHttpClient, McpStopped, McpTransportError, retry_delay
 
 log = logging.getLogger("relay")
 
@@ -27,7 +27,7 @@ class RelayTransport:
     def __init__(self, handler: Handler, *, pollers: int | None = None):
         self.handler = handler
         self.pollers = max(1, min(4, pollers or settings.relay_pollers))
-        self.client = McpHttpClient(settings.relay_url, settings.relay_key, timeout_s=40.0, name="harness-relay")
+        self.client = McpHttpClient(settings.relay_url, settings.relay_key, name="harness-relay")
         self._stop = asyncio.Event()
         self._inflight: dict[str, asyncio.Task] = {}
         self._raw_log = settings.var_dir / "relay_raw.jsonl"
@@ -50,11 +50,15 @@ class RelayTransport:
         failures = 0
         while not self._stop.is_set():
             try:
-                res = await self.client.call("endpoint_inbox_next", {"wait_s": 20}, timeout_s=35)
+                res = await self.client.call("endpoint_inbox_next", {"wait_s": 20}, timeout_s=30)
                 failures = 0
+            except McpStopped as e:
+                log.warning("relay stopped: %s", e)
+                self.stop()
+                return
             except (McpTransportError, McpError) as e:
+                delay = retry_delay(e, failures)
                 failures += 1
-                delay = min(10.0, 0.5 * (2 ** min(failures, 5))) * random.uniform(0.5, 1.0)
                 log.warning("poller %d: inbox_next failed (%s); retry in %.1fs", idx, e, delay)
                 await asyncio.sleep(delay)
                 continue
@@ -76,7 +80,7 @@ class RelayTransport:
         # reply lands long before the 30 s re-offer. Slow ones ack in parallel with the work.
         fast = item.get("kind") in ("health", "probe") or item.get("tool") in ("describe", "order_status")
         if not fast:
-            asyncio.create_task(self._ack(mid))
+            asyncio.create_task(self._ack(item))
         try:
             kind, body = await self.handler(item)
         except Exception as e:  # never let a handler crash the transport
@@ -92,14 +96,29 @@ class RelayTransport:
                 r = await self.client.call("endpoint_reply", args, timeout_s=15)
                 log.info("reply %s %s/%s -> %s", mid, item.get("kind"), item.get("tool"), (r or {}).get("status"))
                 break
+            except McpStopped as e:
+                self._stopped(item, e)
+                break
             except Exception as e:
                 log.warning("reply %s failed (attempt %d): %s", mid, attempt + 1, e)
-                await asyncio.sleep(0.3 * (2**attempt))
+                if attempt < 3:
+                    await asyncio.sleep(retry_delay(e, attempt))
         self._inflight.pop(mid, None)
 
-    async def _ack(self, mid: str) -> None:
+    def _stopped(self, item: dict, error: McpStopped) -> None:
+        if self.client.access.stopped:
+            self.stop()
+        elif error.run_closed:
+            run_id = item.get("run_id") or (item.get("args") or {}).get("run_id")
+            if run_id:
+                mark_closed(run_id)
+
+    async def _ack(self, item: dict) -> None:
+        mid = item["message_id"]
         try:
             await self.client.call("endpoint_inbox_ack", {"message_id": mid}, timeout_s=10)
+        except McpStopped as e:
+            self._stopped(item, e)
         except Exception as e:  # ack failure is harmless if the reply lands in time
             log.warning("ack %s failed: %s", mid, e)
 

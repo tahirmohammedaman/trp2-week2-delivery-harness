@@ -14,6 +14,7 @@ import os
 
 from .store import load_run_secrets, store
 from .world.client import World, run_dir
+from .world.mcp_http import McpStopped
 
 log = logging.getLogger("pipeline")
 
@@ -67,6 +68,8 @@ class Pipeline:
             for q in (person.get("suggested_questions") or [])[:3]:
                 try:
                     ans = await w.factory.call_retry("ask_person", {"persona_id": pid_, "question": q[:500]})
+                except McpStopped:
+                    raise
                 except Exception as e:
                     ans = {"error": str(e)}
                 store.execute("INSERT INTO conversations(run_id, order_id, persona_id, topic, question, answer, asked_ms)"
@@ -77,8 +80,10 @@ class Pipeline:
         # practice services: list policies if present
         for tool, args in (("policy_list", {}),):
             try:
-                res = await w.factory.call(tool, args)
+                res = await w.factory.call_retry(tool, args)
                 (run_dir(run_id) / f"{tool}.json").write_text(json.dumps(res, indent=1, default=str))
+            except McpStopped:
+                raise
             except Exception as e:
                 log.info("explore: %s -> %s", tool, e)
         self.traffic.set_offline(run_id, pid)

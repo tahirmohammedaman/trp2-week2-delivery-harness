@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from ..store import dumps, now_ms, store
+from ..world.client import mark_closed
 
 log = logging.getLogger("traffic")
 
@@ -241,6 +242,8 @@ class TrafficRouter:
             return json.loads(prev["result"])
         store.execute("INSERT OR IGNORE INTO webhooks(run_id, webhook_id, type, data, received_ms) VALUES (?,?,?,?,?)",
                       (run_id, wh["webhook_id"], wh["type"], dumps(wh["data"]), now_ms()))
+        if run_id and wh["type"] in ("run.closed", "run.ended", "run.diverged", "run_closed", "run_diverged"):
+            mark_closed(run_id)
         products = self.products_for_run(run_id)
         result = {"received": True, "status": 200}
         if not products:

@@ -18,12 +18,11 @@ import asyncio
 import hashlib
 import json
 import logging
-import random
 from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .mcp_http import McpError, McpHttpClient, McpTransportError
+from .mcp_http import McpError, McpHttpClient, McpTransportError, retry_delay, retryable
 from .store import Store, now_ms
 
 log = logging.getLogger("runtime")
@@ -63,7 +62,7 @@ class Ctx:
             # a definite refusal (e.g. exceeds_remaining): record it, do not retry blindly
             self.store.x("INSERT OR REPLACE INTO effects(key, tool, args, result, error, at_ms, version) VALUES (?,?,?,?,?,?,?)",
                          (full_key, tool, json.dumps(a), None, f"{e.code}: {e.message}", now_ms(), self.version))
-            if tool.endswith("set_status") and not _retryable(e):
+            if tool.endswith("set_status") and not retryable(e):
                 # a refused status value must not abort the money, reply and note actions of the same case
                 self.store.log(self.version, "status.refused", tool=tool, args=_safe(a), error=f"{e.code}: {e.message}")
                 return {"error": e.code, "message": e.message, "ignored": True}
@@ -96,14 +95,12 @@ class Ctx:
                         if isinstance(v, str) and v and len(v) < 80:
                             self._texts[v] = out["text"]
                 return out
-            except McpTransportError as e:
-                last = e
-            except McpError as e:
-                if not _retryable(e):
-                    self.store.log(self.version, "world.error", tool=tool, args=_safe(args), code=e.code, message=e.message)
+            except (McpTransportError, McpError) as e:
+                if not retryable(e) or i + 1 == attempts:
+                    self.store.log(self.version, "world.error", tool=tool, args=_safe(args), error=str(e))
                     raise
                 last = e
-            delay = random.uniform(0.2, min(6.0, 0.5 * 2**i))
+            delay = retry_delay(last, i)
             log.info("retry %s in %.1fs (%s)", tool, delay, last)
             await asyncio.sleep(delay)
         assert last is not None
@@ -264,11 +261,6 @@ def _find_id(res: Any, names: tuple[str, ...]) -> str | None:
                 if f:
                     return f
     return None
-
-
-def _retryable(e: McpError) -> bool:
-    t = f"{e.code} {e.message}".lower()
-    return any(k in t for k in ("503", "unavailable", "timeout", "temporar", "429", "rate", "502", "504", "overload", "brownout"))
 
 
 def _safe(args: dict) -> dict:

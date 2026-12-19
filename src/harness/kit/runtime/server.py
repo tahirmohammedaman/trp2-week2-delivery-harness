@@ -29,7 +29,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .context import Ctx
-from .mcp_http import McpHttpClient
+from .mcp_http import Access, McpHttpClient, McpStopped, retry_delay, retryable
 from .reader import Reader
 from .store import Store, now_ms
 
@@ -50,7 +50,9 @@ policies = json.loads((ROOT / "policy" / "policies.json").read_text())
 handlers = importlib.import_module("app.handlers" if (ROOT / "app" / "handlers.py").exists() else "runtime.glue")
 
 store = Store(STATE_DB)
-world = McpHttpClient(WORLD_URL, WORLD_TOKEN, timeout_s=30, name=f"{PRODUCT_ID}-{VERSION}") if WORLD_URL else None
+run_dir = os.environ.get("WORLD_RUN_DIR")
+access = Access(WORLD_TOKEN, Path(run_dir) if run_dir else None, os.environ.get("WORLD_EXPIRES_AT"))
+world = McpHttpClient(WORLD_URL, WORLD_TOKEN, access=access, name=f"{PRODUCT_ID}-{VERSION}") if WORLD_URL else None
 ctx = Ctx(store=store, world=world, run_id=RUN_ID, product_id=PRODUCT_ID, version=VERSION,
           policies=policies, mold=mold, reader=Reader())
 _tasks: dict[str, asyncio.Task] = {}
@@ -59,27 +61,19 @@ _tasks: dict[str, asyncio.Task] = {}
 RETRY_FOR_S = float(os.environ.get("PRODUCT_RETRY_FOR_S", "2700"))  # keep finishing work through a world outage
 
 
-def _outage(e: BaseException) -> bool:
-    """The world did not answer (timeout, 5xx, connection): the work is still to do, and safe to redo."""
-    from .context import _retryable
-    from .mcp_http import McpError, McpTransportError
-    if isinstance(e, McpTransportError):
-        return True
-    return isinstance(e, McpError) and _retryable(e)
-
-
 async def _run_delivery(d: dict) -> dict:
     t0 = time.time()
     attempt = 0
     while True:
         try:
+            access.check()
             out = await handlers.handle_delivery(ctx, d)
             break
         except Exception as e:  # a crash must never move money twice; record it and hand to a person later
             attempt += 1
-            if _outage(e) and time.time() - t0 < RETRY_FOR_S:
+            if retryable(e) and time.time() - t0 < RETRY_FOR_S:
                 # saved decisions and keyed writes make a re-run safe: nothing is decided or done twice
-                delay = min(60.0, 5.0 * 2 ** min(attempt, 4))
+                delay = retry_delay(e, attempt - 1)
                 store.log(VERSION, "delivery.retry", request_id=d.get("request_id"), attempt=attempt, error=repr(e)[:300],
                           retry_in_s=delay)
                 await asyncio.sleep(delay)
@@ -147,7 +141,7 @@ async def _handle_event(ev: dict) -> None:
 
 async def _reconcile_loop() -> None:
     """Approval decisions can arrive before our own hold is written, or be lost: reconcile."""
-    while True:
+    while not access.stopped:
         await asyncio.sleep(3)
         try:
             for o in ctx.orphans():
@@ -160,6 +154,8 @@ async def _reconcile_loop() -> None:
                         continue
                     try:
                         st = await ctx.read("teamchat_get_approval", {"approval_id": h["approval_id"]}, attempts=2)
+                    except McpStopped:
+                        return
                     except Exception:
                         continue
                     status = _status_of(st)
@@ -167,6 +163,8 @@ async def _reconcile_loop() -> None:
                         ev = {"type": "approval.decided", "data": {"approval_id": h["approval_id"], "decision": status},
                               "source": "poll"}
                         await ctx.resolve_approval(h["approval_id"], status, ev, handlers.on_approval)
+        except McpStopped:
+            return
         except Exception:
             log.exception("reconcile failed")
 
@@ -206,9 +204,11 @@ def _resume(rows: list[dict]) -> None:
 async def _resume_loop() -> None:
     """Unfinished work is not lost: on start, this version resumes its own unfinished requests (a restart);
     later it takes over those of an older version that has been stopped (drained past 300 s)."""
+    if access.stopped:
+        return
     _resume(store.all("SELECT * FROM requests WHERE final IS NULL AND version=? AND received_ms > ?",
                       (VERSION, now_ms() - 3_600_000)))
-    while True:
+    while not access.stopped:
         await asyncio.sleep(30)
         try:
             old = store.all("SELECT * FROM requests WHERE final IS NULL AND version<>? AND received_ms < ? AND received_ms > ?",

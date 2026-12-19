@@ -8,10 +8,16 @@ as plain JSON or as a short SSE stream; both are handled.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import itertools
 import json
 import random
+import re
+import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -30,11 +36,86 @@ class McpError(Exception):
 
 
 class McpTransportError(Exception):
-    """Network failure or an unexpected HTTP status (retryable)."""
+    """Network failure or an unexpected HTTP status."""
 
-    def __init__(self, message: str, status: int | None = None):
+    def __init__(self, message: str, status: int | None = None, retry_after: str | None = None):
         super().__init__(message)
         self.status = status
+        self.retry_after = retry_after
+
+
+def retry_delay(error: Exception, attempt: int, base: float = 1, cap: float = 30) -> float:
+    """Zero-based attempt. Retry-After is a lower bound, even beyond the jittered cap."""
+    delay = min(cap, base * 2 ** min(attempt, 10)) * random.uniform(0.8, 1.0)
+    header = getattr(error, "retry_after", None)
+    if header:
+        try:
+            wait = int(header) if header.isdecimal() else parsedate_to_datetime(header).timestamp() - time.time()
+            return max(delay, float(wait))
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+    return delay
+
+
+class McpStopped(Exception):
+    """The run or credential is finished. Never retry or execute a fallback action."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.run_closed = reason == "run closed"
+
+
+def stop_reason(error: BaseException) -> str | None:
+    text = str(error)
+    if isinstance(error, McpError) and isinstance(error.data, dict):
+        text += f" {error.data.get('code', '')} {error.data.get('message', '')}"
+    text = text.lower().replace("_", " ").replace("-", " ")
+    if re.search(r"\brun (?:is |has )?(?:closed|diverged|ended)\b", text):
+        return "run closed"
+    if getattr(error, "status", None) == 401 or str(getattr(error, "code", "")) == "401":
+        return "unauthorized"
+    if re.search(r"\bexpired\b", text) and "session expired" not in text:
+        return "expired"
+    return None
+
+
+class Access:
+    """Share run closure and individual token failures across releases and restarts."""
+
+    def __init__(self, token: str, directory: Path | None = None, expires_at: str | None = None):
+        self.directory = directory
+        self.marker = "stopped-" + hashlib.sha256(token.encode()).hexdigest()
+        self._stopped = False
+        self.expires = None
+        if expires_at:
+            try:
+                dt = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+                self.expires = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+            except ValueError:
+                pass
+
+    @property
+    def stopped(self) -> bool:
+        if self.directory and not self._stopped:
+            self._stopped = (self.directory / "closed").exists() or (self.directory / self.marker).exists()
+        return self._stopped or (self.expires is not None and time.time() >= self.expires)
+
+    def check(self) -> None:
+        if self.stopped:
+            raise McpStopped("run closed or token expired")
+
+    def check_error(self, error: Exception, *, relay_item: bool = False) -> None:
+        reason = stop_reason(error)
+        if not reason:
+            return
+        # A late reply can refer to an expired message or a closed run on a healthy relay.
+        if relay_item and (reason == "run closed" or
+                           (reason == "expired" and re.search("message|item|deadline", str(error), re.I))):
+            raise McpStopped(reason) from error
+        self._stopped = True
+        if self.directory:
+            (self.directory / ("closed" if reason == "run closed" else self.marker)).touch()
+        raise McpStopped(reason) from error
 
 
 @dataclass
@@ -52,7 +133,8 @@ def _parse_tool_result(result: dict) -> ToolResult:
             data = json.loads(text) if text else None
         except json.JSONDecodeError:
             data = text
-    if result.get("isError"):
+    envelope_error = isinstance(data, dict) and (data.get("ok") is False or data.get("error"))
+    if result.get("isError") or envelope_error:
         code = "tool_error"
         msg = ""
         if isinstance(data, dict):
@@ -61,21 +143,26 @@ def _parse_tool_result(result: dict) -> ToolResult:
                 code = str(err.get("code", code))
                 msg = str(err.get("message", ""))
             else:
-                msg = str(err)
+                msg = f"{err} {data.get('message', '')}".strip()
         else:
             msg = str(data)
             # Errors often arrive as text like "phase_closed: ..."
             head = msg.split(":", 1)[0].strip()
             if head and " " not in head and len(head) < 60:
                 code = head
-        raise McpError(code, msg, data)
+        error = McpError(code, msg, data)
+        # Preserve ordinary business refusals returned as data for the plan executor.
+        if result.get("isError") or stop_reason(error) or retryable(error):
+            raise error
     return ToolResult(data=data, raw=result)
 
 
 class McpHttpClient:
-    def __init__(self, url: str, token: str, *, timeout_s: float = 30.0, name: str = "harness"):
+    def __init__(self, url: str, token: str, *, timeout_s: float = 30.0, name: str = "harness",
+                 access: Access | None = None):
         self.url = url
         self._token = token
+        self.access = access or Access(token)
         self._timeout = timeout_s
         self._name = name
         self._session_id: str | None = None
@@ -99,6 +186,7 @@ class McpHttpClient:
         return h
 
     async def _post(self, body: dict, *, timeout_s: float | None = None) -> dict | None:
+        self.access.check()
         try:
             resp = await self._client.post(
                 self.url,
@@ -108,12 +196,9 @@ class McpHttpClient:
             )
         except httpx.HTTPError as e:  # network / timeout
             raise McpTransportError(f"{type(e).__name__}: {e}") from e
-        if resp.status_code == 404 and self._session_id:
-            # session expired on the server: re-initialise once
-            self._session_id = None
-            raise McpTransportError("session expired", status=404)
         if resp.status_code >= 400:
-            raise McpTransportError(f"HTTP {resp.status_code}: {resp.text[:300]}", status=resp.status_code)
+            raise McpTransportError(f"HTTP {resp.status_code}: {resp.text[:300]}", status=resp.status_code,
+                                    retry_after=resp.headers.get("retry-after"))
         sid = resp.headers.get("mcp-session-id")
         if sid:
             self._session_id = sid
@@ -148,18 +233,32 @@ class McpHttpClient:
                 }
             )
             if msg and "error" in msg:
-                raise McpError(str(msg["error"].get("code")), msg["error"].get("message", ""))
+                raise McpError(str(msg["error"].get("code")), msg["error"].get("message", ""), msg["error"].get("data"))
             if self._session_id is None:
                 self._session_id = ""  # stateless server: no session header
             await self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
     async def request(self, method: str, params: dict | None = None, *, timeout_s: float | None = None) -> dict:
+        # Bound the entire attempt, including initialization and any streaming response.
+        self.access.check()
+        try:
+            async with asyncio.timeout(timeout_s or self._timeout):
+                return await self._request(method, params, timeout_s)
+        except TimeoutError as e:
+            raise McpTransportError("request timeout") from e
+        except (McpTransportError, McpError) as e:
+            self.access.check_error(e, relay_item=(params or {}).get("name") in ("endpoint_reply", "endpoint_inbox_ack"))
+            raise
+
+    async def _request(self, method: str, params: dict | None, timeout_s: float | None) -> dict:
         await self._ensure_init()
         body = {"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params or {}}
         try:
             msg = await self._post(body, timeout_s=timeout_s)
         except McpTransportError as e:
-            if e.status == 404:
+            if e.status == 404 and self._session_id and not stop_reason(e):
+                # A stale MCP session can be initialized again with a valid token.
+                self._session_id = None
                 await self._ensure_init()
                 msg = await self._post(body, timeout_s=timeout_s)
             else:
@@ -170,27 +269,38 @@ class McpHttpClient:
             raise McpError(str(err.get("code")), err.get("message", ""), err.get("data"))
         return msg.get("result", {})
 
-    async def list_tools(self) -> list[dict]:
-        result = await self.request("tools/list")
+    async def list_tools(self, *, attempts: int = 3) -> list[dict]:
+        for attempt in range(attempts):
+            try:
+                result = await self.request("tools/list")
+                break
+            except (McpTransportError, McpError) as e:
+                if attempt + 1 == attempts or not retryable(e):
+                    raise
+                await asyncio.sleep(retry_delay(e, attempt))
         self.tools = result.get("tools", [])
         return self.tools
 
     async def call(self, tool: str, args: dict | None = None, *, timeout_s: float | None = None) -> Any:
         result = await self.request("tools/call", {"name": tool, "arguments": args or {}}, timeout_s=timeout_s)
-        return _parse_tool_result(result).data
+        try:
+            return _parse_tool_result(result).data
+        except McpError as e:
+            self.access.check_error(e, relay_item=tool in ("endpoint_reply", "endpoint_inbox_ack"))
+            raise
 
     async def call_retry(
         self,
         tool: str,
         args: dict | None = None,
         *,
-        attempts: int = 6,
-        base_delay_s: float = 0.4,
-        max_delay_s: float = 5.0,
+        attempts: int = 7,
+        base_delay_s: float = 1.0,
+        max_delay_s: float = 30.0,
         deadline: float | None = None,
         timeout_s: float | None = None,
     ) -> Any:
-        """Call with exponential backoff + full jitter on transport errors and 5xx-like tool errors.
+        """Call with exponential backoff + jitter on transport errors and 5xx-like tool errors.
 
         Safe only for reads and for writes that carry an idempotency_key.
         `deadline` is an asyncio loop time after which no new attempt starts.
@@ -200,13 +310,11 @@ class McpHttpClient:
         for i in range(attempts):
             try:
                 return await self.call(tool, args, timeout_s=timeout_s)
-            except McpTransportError as e:
-                last = e
-            except McpError as e:
-                if not _retryable_code(e):
+            except (McpTransportError, McpError) as e:
+                if not retryable(e) or i + 1 == attempts:
                     raise
                 last = e
-            delay = random.uniform(0, min(max_delay_s, base_delay_s * (2**i)))
+            delay = retry_delay(last, i, base_delay_s, max_delay_s)
             if deadline is not None and loop.time() + delay >= deadline:
                 break
             await asyncio.sleep(delay)
@@ -214,9 +322,14 @@ class McpHttpClient:
         raise last
 
 
-def _retryable_code(e: McpError) -> bool:
+def retryable(e: BaseException) -> bool:
+    if not isinstance(e, (McpTransportError, McpError)) or stop_reason(e):
+        return False
+    if isinstance(e, McpTransportError):
+        return e.status is None or e.status in (408, 429) or e.status >= 500
     text = f"{e.code} {e.message}".lower()
-    return any(k in text for k in ("503", "unavailable", "timeout", "temporar", "rate", "429", "502", "504", "overload"))
+    return any(k in text for k in ("503", "unavailable", "timeout", "temporar", "rate limit", "rate_limit",
+                                   "429", "502", "504", "overload", "brownout"))
 
 
 def _iter_sse_json(text: str):

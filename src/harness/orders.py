@@ -72,18 +72,16 @@ class OrderManager:
     async def _new_product_through_outages(self, order: dict, world: dict) -> None:
         """A world that stops answering (timeouts, 5xx) must not lose the order: wait and start again, for up
         to WORLD_OUTAGE_WAIT_S. Any other failure, or a world that answers with a refusal, fails as before."""
-        from .world.mcp_http import McpError, McpTransportError
+        from .world.mcp_http import McpError, McpTransportError, retry_delay, retryable
         wait_s = float(os.environ.get("WORLD_OUTAGE_WAIT_S", "2700"))
         t0, attempt = time.time(), 0
         while True:
             try:
                 return await self.pipeline.run_new_product(order, world)
             except (McpTransportError, McpError) as e:
-                transient = isinstance(e, McpTransportError) or any(
-                    k in f"{getattr(e, 'code', '')} {e}".lower() for k in ("502", "503", "504", "timeout", "unavailable"))
+                delay = retry_delay(e, attempt)
                 attempt += 1
-                delay = min(300.0, 30.0 * 2 ** (attempt - 1))
-                if not transient or time.time() - t0 + delay > wait_s:
+                if not retryable(e) or time.time() - t0 + delay > wait_s:
                     raise
                 store.event("order.world_outage", order["run_id"], order_id=order["order_id"], attempt=attempt,
                             error=str(e)[:300], retry_in_s=delay)

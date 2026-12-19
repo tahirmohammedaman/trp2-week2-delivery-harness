@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from harness.kit.runtime.mcp_http import McpHttpClient  # noqa: E402
+from harness.world.client import McpHttpClient, world_access  # noqa: E402
 from harness.store import load_run_secrets  # noqa: E402
 
 
@@ -25,10 +25,10 @@ async def main(run_id: str) -> int:
     print("expires", w.get("expires_at"))
     bad = 0
     for name in ("factory_token", "app_token"):
-        c = McpHttpClient(w["mcp_url"], w.get(name, ""), timeout_s=20, name="probe")
+        c = McpHttpClient(w["mcp_url"], w.get(name, ""), timeout_s=20, name="probe", access=world_access(run_id, w, name))
         t = time.time()
         try:
-            tools = await c.list_tools()
+            tools = await c.list_tools(attempts=1)
             print(f"{name}: ok in {time.time() - t:.1f}s ({len(tools)} tools)")
         except Exception as e:
             bad += 1

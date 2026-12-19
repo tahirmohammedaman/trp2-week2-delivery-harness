@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from ..config import redact, settings
+from ..world.mcp_http import McpStopped
 
 log = logging.getLogger("stages")
 
@@ -145,7 +146,9 @@ async def probe_samples(w, tools: list[dict], corpus: str, limit_per_tool: int =
                     continue
                 tried.add(sig)
                 try:
-                    res = await w.factory.call(t["name"], args, timeout_s=15)
+                    res = await w.factory.call_retry(t["name"], args, timeout_s=15, attempts=2)
+                except McpStopped:
+                    raise
                 except Exception:
                     continue
                 if _is_error(res):
@@ -198,7 +201,9 @@ async def read_policies(w, tools: list[dict]) -> str:
     if "policy_list" not in names:
         return ""
     try:
-        lst = await w.factory.call("policy_list", {})
+        lst = await w.factory.call_retry("policy_list", {})
+    except McpStopped:
+        raise
     except Exception:
         return ""
     text = [json.dumps(lst, default=str)[:3000]]
@@ -208,8 +213,10 @@ async def read_policies(w, tools: list[dict]) -> str:
                         .get("properties", {"policy_id": {}}).keys()), "policy_id")
         for pid in ids[:6]:
             try:
-                res = await w.factory.call("policy_read", {arg: pid})
+                res = await w.factory.call_retry("policy_read", {arg: pid})
                 text.append(json.dumps(res, default=str)[:12000])
+            except McpStopped:
+                raise
             except Exception:
                 continue
     return "\n\n".join(text)

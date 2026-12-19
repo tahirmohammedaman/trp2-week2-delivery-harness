@@ -210,9 +210,8 @@ async def _execute(ctx, actions: list, *, facts: dict, plan: dict, subject: str,
 
 
 def _no_answer(e: BaseException) -> bool:
-    from .context import _retryable
-    from .mcp_http import McpError, McpTransportError
-    return isinstance(e, McpTransportError) or (isinstance(e, McpError) and _retryable(e))
+    from .mcp_http import McpStopped, McpTransportError, retryable
+    return isinstance(e, (McpStopped, McpTransportError)) or retryable(e)
 
 
 def failed(res) -> bool:

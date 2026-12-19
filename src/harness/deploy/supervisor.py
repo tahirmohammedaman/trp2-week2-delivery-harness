@@ -22,6 +22,7 @@ import httpx
 from ..config import settings
 from ..store import load_run_secrets, now_ms, store
 from ..traffic.router import AppVersion
+from ..world.client import run_dir, world_access
 
 log = logging.getLogger("deploy")
 _procs: dict[tuple[str, str, str], subprocess.Popen] = {}
@@ -53,12 +54,14 @@ def stage_release(repo: Path, product_id: str, version: str) -> Path:
 
 async def start_version(*, run_id: str, product_id: str, version: str, world: dict, port: int | None = None,
                         commit_sha: str | None = None, restore: bool = False) -> AppVersion:
+    world_access(run_id, world).check()
     d = release_dir(product_id, version)
     port = port or free_port()
     env = dict(os.environ)
     env.update({
         "PORT": str(port), "PRODUCT_ID": product_id, "PRODUCT_VERSION": version, "RUN_ID": run_id,
         "WORLD_MCP_URL": str(world.get("mcp_url") or ""), "WORLD_TOKEN": str(world.get("app_token") or ""),
+        "WORLD_RUN_DIR": str(run_dir(run_id)), "WORLD_EXPIRES_AT": str(world.get("expires_at") or ""),
         "STATE_DB": str(state_db(product_id, run_id)), "PYTHONPATH": str(d), "PYTHONDONTWRITEBYTECODE": "1",
     })
     _kill_stale(product_id, version)
@@ -122,7 +125,7 @@ async def restore_live(pipeline) -> None:
         world = load_run_secrets(r["run_id"])
         if not world:
             continue
-        if _expired(world):
+        if world_access(r["run_id"], world).stopped:
             continue  # a closed run: restarting its app would rewrite its release record
         if not release_dir(r["product_id"], r["version"]).exists():
             continue
@@ -134,17 +137,6 @@ async def restore_live(pipeline) -> None:
             continue
         await pipeline.traffic.switch_live(r["run_id"], r["product_id"], app, restored=True)
         log.info("restored %s %s on %d", r["product_id"], r["version"], r["port"])
-
-
-def _expired(world: dict) -> bool:
-    from datetime import datetime, timezone
-    exp = world.get("expires_at")
-    if not exp:
-        return False
-    try:
-        return datetime.fromisoformat(str(exp).replace("Z", "+00:00")) < datetime.now(timezone.utc)
-    except ValueError:
-        return False
 
 
 def _pidfile(product_id: str, version: str) -> Path:

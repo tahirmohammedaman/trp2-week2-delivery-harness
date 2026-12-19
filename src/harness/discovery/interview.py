@@ -15,6 +15,7 @@ import logging
 
 from ..stages.router import call_stage
 from ..store import now_ms, store
+from ..world.mcp_http import McpStopped
 
 log = logging.getLogger("discovery")
 
@@ -82,10 +83,14 @@ async def interview(w, order: dict, *, policy_text: str = "", product_id: str) -
                                   product_id=product_id, order_id=order_id, note="follow-ups")
             fq = _fresh(_clean(fu.result.data, people), log_rows)[:min(left, 16)]
             log_rows += await _ask_all(w, run_id, order_id, fq, start=len(log_rows) + 1)
+        except McpStopped:
+            raise
         except Exception as e:
             log.warning("follow-up round failed: %s", e)
     try:
         log_rows += await _rule_gaps(w, run_id, order_id, people, log_rows, policy_text)
+    except McpStopped:
+        raise
     except Exception as e:
         log.warning("rule-gap round failed: %s", e)
     return log_rows
@@ -215,6 +220,8 @@ async def _ask_all(w, run_id: str, order_id: str, qs: list[dict], start: int) ->
             qid = f"Q{start + i:02d}"
             try:
                 ans = await w.factory.call_retry("ask_person", {"persona_id": q["persona_id"], "question": q["question"]})
+            except McpStopped:
+                raise
             except Exception as e:
                 ans = {"error": str(e)}
             text = _answer_text(ans)
