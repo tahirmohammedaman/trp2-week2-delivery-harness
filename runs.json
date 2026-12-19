@@ -32,6 +32,14 @@
   "repo": "https://github.com/trp-harness-tahir/halden-trail-halden-trail-returns"
  },
  {
+  "run_id": "01a28b76-af20-7177-8358-7f7875a0c707",
+  "scenario": "contract-check-shop",
+  "label": "Contract check (ungraded practice)",
+  "submitted": false,
+  "composite": null,
+  "repo": null
+ },
+ {
   "run_id": "01a28f31-a412-7582-ad4e-7cb473affa85",
   "scenario": "larkspur-pantry",
   "label": "Larkspur run 1",

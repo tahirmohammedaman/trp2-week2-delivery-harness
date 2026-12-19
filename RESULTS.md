@@ -4,12 +4,13 @@
 
 ### Runs
 
-| run | scenario | Sim Hours composite (debrief) | submitted |
+| run | scenario | composite (runs.json) | submitted |
 |---|---|---|---|
 | Halden run 1 `01a27fbc` | halden-trail | 56 |  |
 | Halden run 2 `01a27fef` | halden-trail | 59 |  |
 | Halden run 3 `01a28017` | halden-trail | 74 |  |
 | Halden run 4 `01a28030` | halden-trail | 79 | yes |
+| Contract check (ungraded practice) `01a28b76` | contract-check-shop | - |  |
 | Larkspur run 1 `01a28f31` | larkspur-pantry | 59 |  |
 | Larkspur run 3 `01a28f74` | larkspur-pantry | 62 |  |
 | Larkspur run 2 `01a28f5c` | larkspur-pantry | 11 |  |
@@ -17,20 +18,21 @@
 
 ### Time to release and to change
 
-| run | order accepted -> 1.0.0 live (release record) | change order -> new version live | gate rounds |
+| run | order to release.marked | change to release.change_live | initial gate rounds |
 |---|---|---|---|
 | Halden run 1 | 23.6 min | 32 s | 3 |
 | Halden run 2 | 23.6 min | 13 s | 3 |
-| Halden run 3 | 11.2 min | 27 s | 2 |
+| Halden run 3 | 11.2 min | 27 s | 1 |
 | Halden run 4 | 16.4 min | 47 s | 2 |
+| Contract check (ungraded practice) | 30.7 min | 8 s | 3 |
 | Larkspur run 1 | 40.4 min | - | 3 |
 | Larkspur run 3 | 17.3 min | 33 s | 2 |
 | Larkspur run 2 | - | - | 1 |
-| Larkspur run 4 | 18.5 min | 13 s | 4 |
+| Larkspur run 4 | 18.5 min | 13 s | 3 |
 
 ### Cost and time per stage (from ledger/)
 
-Wall time is the sum of the stage's model calls; calls of one stage often run in parallel.
+Times sum successful stage calls including retries. Parallel calls overlap. Failed chains with no model are excluded.
 
 | run | stage | model calls | wall time (sum of calls) | tokens in | tokens out | cost |
 |---|---|---|---|---|---|---|
@@ -62,6 +64,13 @@ Wall time is the sum of the stage's model calls; calls of one stage often run in
 | Halden run 4 | examine | 2 | 27 s | 8963 | 7000 | $0.0000 |
 | Halden run 4 | audit | 1 | 215 s | 7128 | 1849 | $0.0000 |
 | Halden run 4 | change | 2 | 37 s | 10297 | 1754 | $0.0000 |
+| Contract check (ungraded practice) | discover | 2 | 5 s | 2258 | 2169 | $0.0000 |
+| Contract check (ungraded practice) | analyse | 1 | 148 s | 3686 | 3407 | $0.0000 |
+| Contract check (ungraded practice) | plan | 1 | 157 s | 7683 | 5953 | $0.0000 |
+| Contract check (ungraded practice) | implement | 10 | 33.2 min | 115808 | 145754 | $0.0000 |
+| Contract check (ungraded practice) | examine | 5 | 27 s | 15492 | 13573 | $0.0000 |
+| Contract check (ungraded practice) | audit | 3 | 12 s | 10714 | 5110 | $0.0000 |
+| Contract check (ungraded practice) | change | 2 | 4 s | 4102 | 1488 | $0.0000 |
 | Larkspur run 1 | discover | 3 | 14 s | 4965 | 9979 | $0.0000 |
 | Larkspur run 1 | analyse | 1 | 83 s | 4992 | 6540 | $0.0000 |
 | Larkspur run 1 | plan | 1 | 62 s | 5995 | 5770 | $0.0000 |
@@ -91,29 +100,34 @@ Wall time is the sum of the stage's model calls; calls of one stage often run in
 
 ### Per accepted change (from ledger/)
 
-| run | change | path | change stage time | regression gate | ledger note |
-|---|---|---|---|---|---|
-| Halden run 1 | halden-change-1 | structural (builder patch) | 32 s | change regression: 13/19 | 1.1.0 live in 31.8s (structural) |
-| Halden run 2 | halden-change-1 | structural (builder patch) | 13 s | change regression: 5/17 | 1.1.0 live in 13.3s (structural) |
-| Halden run 3 | halden-change-1 | structural (builder patch) | 27 s | change regression: 9/10 | 1.1.0 live in 27.4s (structural) |
-| Halden run 4 | halden-change-1 | structural (builder patch) | 47 s | change regression: 7/8 | 1.1.0 live in 47.4s (structural) |
-| Larkspur run 3 | larkspur-change-1 | structural (builder patch) | 33 s | change regression: 19/21 | 1.1.0 live in 33.2s (structural) |
-| Larkspur run 4 | larkspur-change-1 | structural (builder patch) | 13 s | change regression: 2/16 | 1.1.0 live in 12.6s (structural) |
+Costs sum ledger charges for that order before the live row and across the whole order,
+respectively. The latter includes any recorded post-release examination and audit.
+
+| run | change | path | time to report live | model cost to live | total order cost | regression gate | ledger note |
+|---|---|---|---|---|---|---|---|
+| Halden run 1 | halden-change-1 | structural (builder patch) | 32 s | $0.0000 | $0.0000 | change regression: 13/19 | 1.1.0 live in 31.8s (structural) |
+| Halden run 2 | halden-change-1 | structural (builder patch) | 13 s | $0.0000 | $0.0000 | change regression: 5/17 | 1.1.0 live in 13.3s (structural) |
+| Halden run 3 | halden-change-1 | structural (builder patch) | 27 s | $0.0000 | $0.0000 | change regression: 9/10 | 1.1.0 live in 27.4s (structural) |
+| Halden run 4 | halden-change-1 | structural (builder patch) | 47 s | $0.0000 | $0.0000 | change regression: 7/8 | 1.1.0 live in 47.4s (structural) |
+| Contract check (ungraded practice) | check-change-1 | data-only | 8 s | $0.0000 | $0.0000 | change regression: 0/7 | 1.1.0 live in 8.3s (data-only) |
+| Larkspur run 3 | larkspur-change-1 | structural (builder patch) | 33 s | $0.0042 | $0.0911 | change regression: 19/21 | 1.1.0 live in 33.2s (structural) |
+| Larkspur run 4 | larkspur-change-1 | structural (builder patch) | 13 s | $0.0000 | $0.0000 | change regression: 2/16 | 1.1.0 live in 12.6s (structural) |
 
 ### Per delivery (from deliveries/ and readings/)
 
-Answer time is from the relay item's arrival at the front door to the answer. Reader calls are the
-product's model reads of customer text (one per ticket, cached; re-deliveries reuse it).
+Answer times use recorded receipt and answer timestamps where both exist. Reader cost per delivery
+divides the cost of cached model readings by all delivery records, including repeats and deferrals.
 
-| run | deliveries | handled | deferred | by version | median answer | p95 answer | held for change (count, max) | reader calls | reader cost | cost per delivery |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Halden run 1 | 27 | 27 | 0 | 1.0.0: 24, 1.1.0: 3 | 16 s | 48 s | 0, - | 27 | $0.0000 | $0.0000 |
-| Halden run 2 | 27 | 27 | 0 | 1.0.0: 24, 1.1.0: 3 | 16 s | 40 s | 0, - | 27 | $0.0000 | $0.0000 |
-| Halden run 3 | 27 | 27 | 0 | 1.0.0: 24, 1.1.0: 3 | 16 s | 30 s | 0, - | 27 | $0.0000 | $0.0000 |
-| Halden run 4 | 27 | 27 | 0 | 1.0.0: 24, 1.1.0: 3 | 11 s | 37 s | 1, 11 s | 27 | $0.0000 | $0.0000 |
-| Larkspur run 1 | 77 | 0 | 72 | 1.0.0: 77 | 53 s | 53 s | 0, - | 49 | $0.0000 | $0.0000 |
-| Larkspur run 3 | 294 | 233 | 61 | 1.0.0: 141, 1.1.0: 153 | 10 s | 53 s | 3, 24 s | 292 | $0.0403 | $0.0001 |
-| Larkspur run 4 | 311 | 311 | 0 | 1.0.0: 141, 1.1.0: 170 | 4 s | 18 s | 1, 3 s | 298 | $0.0000 | $0.0000 |
+| run | deliveries | handled | deferred | missing status | by version | median answer | p95 answer | held for change (count, max) | reader calls | reader cost | cost per delivery |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Halden run 1 | 27 | 27 | 0 | 0 | 1.0.0: 24, 1.1.0: 3 | 16 s | 48 s | 0, - | 27 | $0.0000 | $0.0000 |
+| Halden run 2 | 27 | 27 | 0 | 0 | 1.0.0: 24, 1.1.0: 3 | 16 s | 40 s | 0, - | 27 | $0.0000 | $0.0000 |
+| Halden run 3 | 27 | 27 | 0 | 0 | 1.0.0: 24, 1.1.0: 3 | 16 s | 30 s | 0, - | 27 | $0.0000 | $0.0000 |
+| Halden run 4 | 27 | 27 | 0 | 0 | 1.0.0: 24, 1.1.0: 3 | 11 s | 37 s | 1, 11 s | 27 | $0.0000 | $0.0000 |
+| Contract check (ungraded practice) | 3 | 1 | 2 | 0 | 1.0.0: 1, 1.1.0: 2 | 53 s | 53 s | 0, - | 0 | $0.0000 | $0.0000 |
+| Larkspur run 1 | 77 | 0 | 72 | 5 | 1.0.0: 77 | 53 s | 53 s | 0, - | 49 | $0.0000 | $0.0000 |
+| Larkspur run 3 | 294 | 233 | 61 | 0 | 1.0.0: 141, 1.1.0: 153 | 10 s | 53 s | 3, 24 s | 292 | $0.0403 | $0.0001 |
+| Larkspur run 4 | 311 | 311 | 0 | 0 | 1.0.0: 141, 1.1.0: 170 | 4 s | 18 s | 1, 3 s | 298 | $0.0000 | $0.0000 |
 
 <!-- end generated -->
 

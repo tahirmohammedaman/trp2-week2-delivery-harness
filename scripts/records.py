@@ -44,16 +44,14 @@ def release_row(x: dict) -> str:
 
 def releases_md() -> str:
     out = ["# Releases", "",
-           "Every release of every product, written by `scripts/records.py` from `releases/<run>.jsonl` and the",
-           "ledger's release rows. Each commit is in the product repository named in the table; each was made",
-           "by the harness's GitHub App in the Sim Hours run named beside it (pushed by the App; change releases",
-           "made before 19 Dec carry the git author name `delivery-harness[bot]` because the change path read the",
-           "App's bot name before loading it, fixed since). `scripts/verify_releases.py` checks every commit below.", ""]
+           "Generated from `releases/<run>.jsonl`. Times are UTC traffic switches. The ledger records",
+           "the corresponding full commit under `release` or `change` with outcome `live`.",
+           "`scripts/verify_releases.py` checks GitHub commits for runs with a repository in `runs.json`.", ""]
     for r in RUNS:
         rows = jl(ROOT / "releases" / f"{r['run_id']}.jsonl")
         if not rows:
             continue
-        out += [f"## {r['label']} (`{r['run_id']}`)", "", f"Product repository: {r.get('repo') or '-'}", ""]
+        out += [f"## {r['label']} (`{r['run_id']}`)", "", f"Product repository: {r.get('repo') or 'unrecorded (GitHub verification skipped)'}", ""]
         out += [f"Note: {n}" for n in r.get("notes") or []] + ([""] if r.get("notes") else [])
         out += [
                 "| product | version | commit | live at (UTC) | order | state |", "|---|---|---|---|---|---|"]
@@ -85,7 +83,7 @@ def stage_table(runs: list[dict]) -> list[str]:
 
 
 def build_times(runs: list[dict]) -> list[str]:
-    out = ["| run | order accepted -> 1.0.0 live (release record) | change order -> new version live | gate rounds |",
+    out = ["| run | order to release.marked | change to release.change_live | initial gate rounds |",
            "|---|---|---|---|"]
     from datetime import datetime
     for r in runs:
@@ -96,15 +94,15 @@ def build_times(runs: list[dict]) -> list[str]:
         t_change = next((e["at"] for e in ev if e["kind"] == "change"), None)
         t_change_live = next((e["at"] for e in ev if e["kind"] == "release.change_live"), None)
         d = lambda a, b: (datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds() if a and b else None  # noqa: E731
-        gates = sum(1 for x in led if x["stage"] == "evaluate" and "regression" not in (x.get("notes") or ""))
+        gates = sum(1 for x in led if x["stage"] == "evaluate" and (x.get("notes") or "").startswith("round "))
         out.append(f"| {r['label']} | {fmt_s(d(t_order, t_live))} | {fmt_s(d(t_change, t_change_live))} | {gates} |")
     return out
 
 
 def delivery_table(runs: list[dict]) -> list[str]:
-    out = ["| run | deliveries | handled | deferred | by version | median answer | p95 answer | held for change (count, max) |"
+    out = ["| run | deliveries | handled | deferred | missing status | by version | median answer | p95 answer | held for change (count, max) |"
            " reader calls | reader cost | cost per delivery |",
-           "|---|---|---|---|---|---|---|---|---|---|---|"]
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in runs:
         d = jl(ROOT / "deliveries" / f"{r['run_id']}.jsonl")
         if not d:
@@ -121,6 +119,7 @@ def delivery_table(runs: list[dict]) -> list[str]:
         out.append(
             f"| {r['label']} | {len(d)} | {sum(1 for x in d if x.get('status') == 'handled')} | "
             f"{sum(1 for x in d if x.get('status') == 'deferred')} | "
+            f"{sum(1 for x in d if not x.get('status'))} | "
             f"{', '.join(f'{k}: {v}' for k, v in sorted(byv.items()))} | "
             f"{fmt_s(statistics.median(lat) / 1000) if lat else '-'} | {fmt_s(p95 / 1000) if p95 else '-'} | "
             f"{len(held)}, {fmt_s(max(held) / 1000) if held else '-'} | {calls} | {money(cost)} | {money(cost / len(d))} |")
@@ -128,31 +127,40 @@ def delivery_table(runs: list[dict]) -> list[str]:
 
 
 def change_table(runs: list[dict]) -> list[str]:
-    out = ["| run | change | path | change stage time | regression gate | ledger note |", "|---|---|---|---|---|---|"]
+    out = ["| run | change | path | time to report live | model cost to live | total order cost | regression gate | ledger note |",
+           "|---|---|---|---|---|---|---|---|"]
     for r in runs:
-        for x in jl(ROOT / "ledger" / f"{r['run_id']}.jsonl"):
+        ledger = jl(ROOT / "ledger" / f"{r['run_id']}.jsonl")
+        for i, x in enumerate(ledger):
             if x["stage"] == "change" and x.get("outcome") == "live":
-                reg = next((y.get("notes") for y in jl(ROOT / "ledger" / f"{r['run_id']}.jsonl")
+                order = [y for y in ledger if y.get("order_id") == x.get("order_id")]
+                before = [y for y in ledger[:i] if y.get("order_id") == x.get("order_id")]
+                cost = sum(y.get("cost_usd") or 0 for y in before)
+                total = sum(y.get("cost_usd") or 0 for y in order)
+                reg = next((y.get("notes") for y in reversed(before)
                             if y["stage"] == "evaluate" and "regression" in (y.get("notes") or "")), "-")
                 path = "structural (builder patch)" if "structural" in (x.get("notes") or "") else "data-only"
-                out.append(f"| {r['label']} | {x.get('order_id')} | {path} | {fmt_s(x.get('seconds'))} | {reg} | {x.get('notes')} |")
+                out.append(f"| {r['label']} | {x.get('order_id')} | {path} | {fmt_s(x.get('seconds'))} | "
+                           f"{money(cost)} | {money(total)} | {reg} | {x.get('notes')} |")
     return out
 
 
 def results_generated() -> str:
     runs = [r for r in RUNS if (ROOT / "ledger" / f"{r['run_id']}.jsonl").exists()]
     parts = [BEGIN, "",
-             "### Runs", "", "| run | scenario | Sim Hours composite (debrief) | submitted |", "|---|---|---|---|"]
+             "### Runs", "", "| run | scenario | composite (runs.json) | submitted |", "|---|---|---|---|"]
     parts += [f"| {r['label']} `{r['run_id'][:8]}` | {r['scenario']} | {r['composite'] if r.get('composite') is not None else '-'} | {'yes' if r.get('submitted') else ''} |"
               for r in runs]
     parts += ["", "### Time to release and to change", ""] + build_times(runs)
     parts += ["", "### Cost and time per stage (from ledger/)", "",
-              "Wall time is the sum of the stage's model calls; calls of one stage often run in parallel.", ""]
+              "Times sum successful stage calls including retries. Parallel calls overlap. Failed chains with no model are excluded.", ""]
     parts += stage_table(runs)
-    parts += ["", "### Per accepted change (from ledger/)", ""] + change_table(runs)
+    parts += ["", "### Per accepted change (from ledger/)", "",
+              "Costs sum ledger charges for that order before the live row and across the whole order,",
+              "respectively. The latter includes any recorded post-release examination and audit.", ""] + change_table(runs)
     parts += ["", "### Per delivery (from deliveries/ and readings/)", "",
-              "Answer time is from the relay item's arrival at the front door to the answer. Reader calls are the",
-              "product's model reads of customer text (one per ticket, cached; re-deliveries reuse it).", ""]
+              "Answer times use recorded receipt and answer timestamps where both exist. Reader cost per delivery",
+              "divides the cost of cached model readings by all delivery records, including repeats and deferrals.", ""]
     parts += delivery_table(runs)
     parts += ["", END]
     return "\n".join(parts)

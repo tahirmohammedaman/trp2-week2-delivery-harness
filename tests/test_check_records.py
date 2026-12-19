@@ -100,3 +100,21 @@ def test_empty_export_is_required_even_when_there_are_no_releases(tree):
     result = invoke(tree, "check_records.py")
     assert result.returncode == 1
     assert "FAIL releases/demo.jsonl" in result.stdout
+
+
+def test_separate_change_costs_and_build_rounds(tree):
+    rows = [
+        {"stage": "evaluate", "notes": "round 1: 1/1"},
+        {"stage": "change", "order_id": "other", "cost_usd": 1},
+        {"stage": "evaluate", "order_id": "other", "notes": "change regression: 0/1"},
+        {"stage": "change", "order_id": "c", "cost_usd": 0.1},
+        {"stage": "evaluate", "order_id": "c", "notes": "change regression: 1/1"},
+        {"stage": "change", "order_id": "c", "outcome": "live", "seconds": 17},
+        {"stage": "audit", "order_id": "c", "cost_usd": 0.2},
+        {"stage": "evaluate", "order_id": "c", "notes": "post-change full gate"},
+    ]
+    (tree / "ledger/demo.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert invoke(tree, "records.py").returncode == 0
+    report = (tree / "RESULTS.md").read_text()
+    assert "| Example | 10 s | - | 1 |" in report
+    assert "| 17 s | $0.1000 | $0.3000 | change regression: 1/1 |" in report

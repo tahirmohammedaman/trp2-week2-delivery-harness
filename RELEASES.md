@@ -1,10 +1,8 @@
 # Releases
 
-Every release of every product, written by `scripts/records.py` from `releases/<run>.jsonl` and the
-ledger's release rows. Each commit is in the product repository named in the table; each was made
-by the harness's GitHub App in the Sim Hours run named beside it (pushed by the App; change releases
-made before 19 Dec carry the git author name `delivery-harness[bot]` because the change path read the
-App's bot name before loading it, fixed since). `scripts/verify_releases.py` checks every commit below.
+Generated from `releases/<run>.jsonl`. Times are UTC traffic switches. The ledger records
+the corresponding full commit under `release` or `change` with outcome `live`.
+`scripts/verify_releases.py` checks GitHub commits for runs with a repository in `runs.json`.
 
 ## Halden run 1 (`01a27fbc-5660-7636-b0a6-c394bd42a1c0`)
 
@@ -43,6 +41,15 @@ Product repository: https://github.com/trp-harness-tahir/halden-trail-halden-tra
 |---|---|---|---|---|---|
 | halden-trail-01a28030 | 1.0.0 | `afd03fb6b948` | 2026-12-16T19:05:54.143+00:00 | halden-order-1 | retired |
 | halden-trail-01a28030 | 1.1.0 | `3ce54664769e` | 2026-12-16T19:10:57.950+00:00 | halden-change-1 | live |
+
+## Contract check (ungraded practice) (`01a28b76-af20-7177-8358-7f7875a0c707`)
+
+Product repository: unrecorded (GitHub verification skipped)
+
+| product | version | commit | live at (UTC) | order | state |
+|---|---|---|---|---|---|
+| contract-check-shop-01a28b76 | 1.0.0 | `f5e943834a4e` | 2026-12-18T23:53:22.465+00:00 | check-order-1 | retired |
+| contract-check-shop-01a28b76 | 1.1.0 | `1d61ef8d5783` | 2026-12-18T23:53:42.022+00:00 | check-change-1 | live |
 
 ## Larkspur run 1 (`01a28f31-a412-7582-ad4e-7cb473affa85`)
 
