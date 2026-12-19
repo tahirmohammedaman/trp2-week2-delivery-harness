@@ -124,7 +124,8 @@ def mold_markdown(mold: dict, log_rows: list[dict]) -> str:
     lines += ["", "## Parameters", "", "| name | value | unit | default? | sources / reason |", "|---|---|---|---|---|"]
     for k, v in (mold.get("params") or {}).items():
         if isinstance(v, dict):
-            src = ", ".join(v.get("sources") or []) or v.get("reason", "")
+            sources = ", ".join(v.get("sources") or [])
+            src = " — ".join(filter(None, (sources, v.get("reason"))))
             lines.append(f"| {k} | {json.dumps(v.get('value'))} | {v.get('unit', '')} | {'DEFAULT' if v.get('default') else ''} | {src} |")
     lines += ["", "## Decisions", ""]
     for d in mold.get("decisions", []):

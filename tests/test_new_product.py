@@ -40,3 +40,11 @@ async def test_new_product_removes_previous_app_before_build(tmp_path, monkeypat
     order = {"run_id": "r", "order_id": "o", "product_id": "shop-r"}
     with pytest.raises(BuildReached):
         await new_product.run_new_product(pipe, order, {})
+
+
+def test_mold_displays_both_source_and_default_reason():
+    from harness.discovery.mold import mold_markdown
+
+    mold = {"params": {"limit": {"value": 0, "unit": "cents", "default": True,
+                                 "sources": ["Q01"], "reason": "No amount specified"}}}
+    assert "| DEFAULT | Q01 — No amount specified |" in mold_markdown(mold, [])
