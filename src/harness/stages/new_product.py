@@ -18,7 +18,7 @@ from ..gate.gate import feedback_for_builder, run_gate
 from ..github_app.app import GitHubApp, commit_all, init_repo, repo_name_for, slug
 from ..store import store
 from ..world.client import run_dir
-from .common import KIT, probe_samples, observed_samples, product_repo, read_policies, service_tools, vendor_runtime, write_json
+from .common import KIT, probe_samples, probe_live_siblings, observed_samples, product_repo, read_policies, service_tools, vendor_runtime, write_json
 
 log = logging.getLogger("new_product")
 MAX_GATE_ROUNDS = int(os.environ.get("HARNESS_GATE_ROUNDS", "3"))
@@ -46,6 +46,9 @@ async def run_new_product(pipe, order: dict, world: dict) -> None:
         if not any(not g.get("error") for g in samples.get(tool, [])):
             samples[tool] = seen + samples.get(tool, [])[:1]
             log.info("samples: %s from earlier live traffic of this client (%d)", tool, len(seen))
+    live = await probe_live_siblings(w, tools, samples)
+    if live:
+        log.info("samples: %s from the live world with sibling ids", live)
 
     # ---- analyse: mold ------------------------------------------------------------------------
     set_state("building", "mold", f"{len(log_rows)} questions asked; writing the mold")

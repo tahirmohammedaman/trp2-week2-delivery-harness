@@ -208,6 +208,49 @@ async def probe_samples(w, tools: list[dict], corpus: str, limit_per_tool: int =
     return samples
 
 
+async def probe_live_siblings(w, tools: list[dict], samples: dict, limit_per_tool: int = 2) -> list[str]:
+    """Read tools that still have no answer after the practice copy and earlier live traffic (Larkspur's
+    practice copy is empty, and no earlier app ever read a subscription): try sibling ids of ids seen in live
+    answers, with the app token, reads only. A hit is kept with id_formed_from, so the builder forms the id
+    the same way. Returns the tools that got a sample."""
+    from ..kit.runtime.context import _unwrap
+    ids: set = set()
+    emails: set = set()
+    for got in samples.values():
+        for g in got:
+            if not g.get("error"):
+                _harvest(g.get("args") or {}, ids, emails)
+                _harvest(g.get("response"), ids, emails)
+    found = []
+    deadline = time.time() + 45
+    for t in service_tools(tools):
+        name = t.get("name")
+        if _is_write(t) or any(not g.get("error") for g in samples.get(name, [])):
+            continue
+        schema = t.get("inputSchema") or {}
+        required = schema.get("required") or list((schema.get("properties") or {}).keys())
+        if len(required) != 1:
+            continue
+        arg, ok = required[0], 0
+        for v in sibling_ids(arg, ids):
+            if ok >= limit_per_tool or time.time() > deadline:
+                break
+            try:
+                res = await w.app.call_retry(name, {arg: v}, timeout_s=15, attempts=2)
+            except McpStopped:
+                raise
+            except Exception:
+                continue
+            if _is_error(res):
+                continue
+            samples.setdefault(name, []).insert(0, {"args": {arg: v}, "response": redact(_unwrap(res)),
+                                                    "observed": True, "id_formed_from": sibling_source({arg: v}, ids)})
+            ok += 1
+        if ok:
+            found.append(name)
+    return found
+
+
 def _shape(x, depth: int = 0) -> str:
     """Key signature of an answer (nested two levels): two answers of one tool with different shapes are both
     worth showing (Larkspur: an order with `lines` and prices, and one without)."""

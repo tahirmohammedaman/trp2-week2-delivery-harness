@@ -106,3 +106,19 @@ def test_observed_shapes_differ():
     b = {"order": {"total": 2, "customer": "d", "lines": [{"item": "x", "price": "1.00"}]}}
     assert common._shape(a) == common._shape({"order": {"customer": "e", "total": 3}})
     assert common._shape(a) != common._shape(b)
+
+
+def test_live_sibling_probe_finds_subscription():
+    async def call_retry(name, args, **kw):
+        if args == {"subscription_id": "LRS-1"}:
+            return {"ok": True, "data": {"status": "ok", "response": {"subscription": {"id": "LRS-1"}}}}
+        return {"ok": True, "data": {"status": "error", "response": {"error": "subscription_unknown"}}}
+    w = Mock()
+    w.app.call_retry = AsyncMock(side_effect=call_retry)
+    tools = [{"name": "orders_get_subscription", "description": "One subscription",
+              "inputSchema": {"properties": {"subscription_id": {"type": "string"}}, "required": ["subscription_id"]}}]
+    samples = {"orders_get": [{"args": {"order_id": "LRO-1"}, "response": {"order": {"total": 1}}, "observed": True}]}
+    found = asyncio.run(common.probe_live_siblings(w, tools, samples))
+    assert found == ["orders_get_subscription"]
+    got = samples["orders_get_subscription"][0]
+    assert got["args"] == {"subscription_id": "LRS-1"} and "LRO-1" in got["id_formed_from"]
