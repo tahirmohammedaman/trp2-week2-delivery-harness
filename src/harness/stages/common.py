@@ -103,6 +103,42 @@ def _rank(arg: str, pool: set) -> list:
     return sorted(pool, key=score)
 
 
+_SIBLING = re.compile(r"^([A-Z]{2,5})([A-Z])-(\d{1,8})$")
+
+
+def sibling_ids(arg: str, ids: set[str]) -> list[str]:
+    """Ids of one entity that no answer carries are often a sibling of a known id with one letter changed:
+    order LRO-1 -> subscription LRS-1 (Larkspur). For an `<entity>_id` argument, offer each known
+    `<prefix><letter>-<n>` id with the letter replaced by the entity's initial."""
+    if not arg.endswith("_id") or len(arg) < 4:
+        return []
+    letter = arg[0].upper()
+    out = []
+    for i in sorted(ids):
+        m = _SIBLING.match(i)
+        if m and m.group(2) != letter:
+            cand = f"{m.group(1)}{letter}-{m.group(3)}"
+            if cand not in ids and cand not in out:
+                out.append(cand)
+    return out[:6]
+
+
+def sibling_source(args: dict, ids: set[str]) -> str | None:
+    if len(args) != 1:
+        return None
+    arg, v = next(iter(args.items()))
+    if not isinstance(v, str) or v in ids:
+        return None
+    m = _SIBLING.match(v)
+    if not m:
+        return None
+    for i in sorted(ids):
+        n = _SIBLING.match(i)
+        if n and n.group(1) == m.group(1) and n.group(3) == m.group(3) and n.group(2) != m.group(2):
+            return f"{arg} {v} = id {i} with its letter {n.group(2)} replaced by {m.group(2)}"
+    return None
+
+
 async def probe_samples(w, tools: list[dict], corpus: str, limit_per_tool: int = 2) -> dict:
     """Call read tools on the PRACTICE copy (factory token) with ids found in the interview and in
     earlier answers, to give the builder real response shapes. Writes are never called here. Only
@@ -132,7 +168,9 @@ async def probe_samples(w, tools: list[dict], corpus: str, limit_per_tool: int =
                 pool = emails if ("email" in arg or "customer" in arg) and emails else ids
                 if "customer" in arg:
                     pool = pool | {i for i in ids if i.lower().startswith("c")}
-                cands = [{arg: v} for v in _rank(arg, pool)[:25]]
+                derived = sibling_ids(arg, ids)
+                cands = [{arg: v} for v in derived] + \
+                    [{arg: v} for v in _rank(arg, pool)[:25] if v not in derived]
             elif set(required) <= {"customer", "days"}:
                 cands = [{"customer": v, "days": 90} for v in _rank("customer", emails | ids)[:12]]
             else:
@@ -156,9 +194,14 @@ async def probe_samples(w, tools: list[dict], corpus: str, limit_per_tool: int =
                         got.append({"args": args, "response": redact(_unwrap(res)), "error": True})
                         errs += 1
                     continue
+                src = sibling_source(args, ids)  # before harvesting: the answer itself may carry the id
                 _harvest(_unwrap(res), ids, emails)
                 # the shape app code sees through ctx.read: transport envelopes removed
-                got.append({"args": args, "response": redact(_unwrap(res))})
+                sample = {"args": args, "response": redact(_unwrap(res))}
+                if src:
+                    # the id was in no answer: say how it was formed, the app must form it the same way
+                    sample["id_formed_from"] = src
+                got.append(sample)
                 ok_n += 1
     samples = {k: v for k, v in samples.items() if v}
     log.info("samples: %s", {k: f"{sum(1 for g in v if not g.get('error'))} ok" for k, v in samples.items()})

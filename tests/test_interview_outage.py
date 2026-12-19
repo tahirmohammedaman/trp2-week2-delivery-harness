@@ -83,3 +83,19 @@ def test_capture_tools_empty_factory_list_raises(tmp_path, monkeypatch):
     w = _world(tmp_path, monkeypatch, [[]], [[{"name": "x"}]])
     with pytest.raises(McpTransportError):
         asyncio.run(w.capture_tools())
+
+
+# ---- sibling ids: an entity id no answer carries, formed from a known id -----------------------------------
+from harness.stages import common  # noqa: E402
+
+
+def test_sibling_ids_from_order_id():
+    assert common.sibling_ids("subscription_id", {"LRO-1", "LR-1"}) == ["LRS-1"]
+    assert common.sibling_ids("order_id", {"LRO-1"}) == []          # already the order's letter
+    assert common.sibling_ids("customer", {"LRO-1"}) == []          # not an <entity>_id argument
+
+
+def test_sibling_source_names_the_rule():
+    src = common.sibling_source({"subscription_id": "LKS-3"}, {"LKO-3", "LK-3"})
+    assert src and "LKO-3" in src and "O replaced by S" in src
+    assert common.sibling_source({"subscription_id": "LKO-3"}, {"LKO-3"}) is None

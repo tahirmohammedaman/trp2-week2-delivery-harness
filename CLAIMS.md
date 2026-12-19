@@ -65,6 +65,27 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
    and starts again for up to 45 min (the 19 Dec contract check 01a28ba0 failed in discovery before this).
    Work the world never lets finish stays undone.
    `scripts/probe_world.py` tells whether the world answers before a graded run is spent.
+9. **Larkspur run 1 (`01a28f31`) was built blind during an outage.** Sim Hours stopped answering
+   about 19:30-20:10 EAT on 19 Dec. Discovery first stored the errors as people's answers (fixed: an
+   outage stops the interview and the order waits; the restart at 20:06 re-ran discovery, 39
+   questions answered, `conversations/01a28f31-a412-7582-ad4e-7cb473affa85.md`). But the tool list had
+   also failed, the build went on with no tools, and every read used a guessed tool name: 1 of 18
+   outcomes correct, composite 59 against the no-app run's 46
+   (`debriefs/01a28f31-a412-7582-ad4e-7cb473affa85/debrief.json`). Fixed: listing tools and reading
+   policies wait out an outage, and an empty tool list never reaches the builder
+   (`tests/test_interview_outage.py`). The run was ended by us at 20:31 EAT.
+10. **Larkspur run 2 (`01a28f5c`) kept the previous run's `gather.py`.** The product repository is
+    per client; one builder answer for `app/gather.py` did not parse, and the file left from run 1
+    passed the files-present check. We ended the run before acceptance (composite 11, discovery 5 of
+    7). Fixed: a new product's build first removes the previous app files
+    (`src/harness/stages/new_product.py`, `STALE_APP_FILES`).
+11. **Free-tier models were slow on 19 Dec.** Gemini 3.5 Flash timed out at 240-330 s per call
+    (`var/harness.log` is not committed; the ledger rows for runs `01a28f12`, `01a28f31` and
+    `01a28f5c` show the stage times), and the build budget released run 1 on its best candidate with
+    the gate waived (9 of 14 checks; checks repo `larkspur-pantry-01a28f31/gate-records/`, and the
+    `order.state` "WAIVED" event in `events/01a28f31-a412-7582-ad4e-7cb473affa85.jsonl`). From
+    Larkspur run 3 the metered key (Sonnet 5.5 builder, GPT-6.1 Sol / DeepSeek examiner) is first in
+    each route; free tiers remain the fallback.
 
 ## Note to a client
 
