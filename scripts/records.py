@@ -37,6 +37,11 @@ def money(x: float) -> str:
     return f"${x:.4f}"
 
 
+def release_row(x: dict) -> str:
+    return (f"| {x['product_id']} | {x['version']} | `{(x.get('commit_sha') or '')[:12]}` | {x.get('live') or x.get('created')}"
+            f" | {x.get('order_id') or ''} | {x.get('state')} |")
+
+
 def releases_md() -> str:
     out = ["# Releases", "",
            "Every release of every product, written by `scripts/records.py` from `releases/<run>.jsonl` and the",
@@ -52,9 +57,7 @@ def releases_md() -> str:
         out += [f"Note: {n}" for n in r.get("notes") or []] + ([""] if r.get("notes") else [])
         out += [
                 "| product | version | commit | live at (UTC) | order | state |", "|---|---|---|---|---|---|"]
-        for x in rows:
-            out.append(f"| {x['product_id']} | {x['version']} | `{(x.get('commit_sha') or '')[:12]}` | {x.get('live') or x.get('created')}"
-                       f" | {x.get('order_id') or ''} | {x.get('state')} |")
+        out.extend(release_row(x) for x in rows)
         out.append("")
     return "\n".join(out) + "\n"
 
