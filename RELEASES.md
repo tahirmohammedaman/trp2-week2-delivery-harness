@@ -52,3 +52,12 @@ Product repository: https://github.com/trp-harness-tahir/larkspur-pantry-larkspu
 |---|---|---|---|---|---|
 | larkspur-pantry-01a28f31 | 1.0.0 | `02813b63d141` | 2026-12-19T17:25:48.049+00:00 | larkspur-order-1 | live |
 
+## Larkspur run 3 (`01a28f74-9de5-74cf-bc2f-59f8a4fde8d3`)
+
+Product repository: https://github.com/trp-harness-tahir/larkspur-pantry-larkspur-pantry
+
+| product | version | commit | live at (UTC) | order | state |
+|---|---|---|---|---|---|
+| larkspur-pantry-01a28f74 | 1.0.0 | `148c72b6b5be` | 2026-12-19T18:15:56.159+00:00 | larkspur-order-1 | retired |
+| larkspur-pantry-01a28f74 | 1.1.0 | `8b52a4c77aef` | 2026-12-19T18:38:11.438+00:00 | larkspur-change-1 | live |
+

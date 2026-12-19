@@ -37,5 +37,12 @@
   "label": "Larkspur run 1",
   "composite": 59,
   "repo": "https://github.com/trp-harness-tahir/larkspur-pantry-larkspur-pantry"
+ },
+ {
+  "run_id": "01a28f74-9de5-74cf-bc2f-59f8a4fde8d3",
+  "scenario": "larkspur-pantry",
+  "label": "Larkspur run 3",
+  "composite": null,
+  "repo": "https://github.com/trp-harness-tahir/larkspur-pantry-larkspur-pantry"
  }
 ]

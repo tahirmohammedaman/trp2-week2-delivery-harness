@@ -11,6 +11,7 @@
 | Halden run 3 `01a28017` | halden-trail | 74 |  |
 | Halden run 4 `01a28030` | halden-trail | 79 | yes |
 | Larkspur run 1 `01a28f31` | larkspur-pantry | 59 |  |
+| Larkspur run 3 `01a28f74` | larkspur-pantry | - |  |
 
 ### Time to release and to change
 
@@ -21,6 +22,7 @@
 | Halden run 3 | 11.2 min | 27 s | 2 |
 | Halden run 4 | 16.4 min | 47 s | 2 |
 | Larkspur run 1 | 40.4 min | - | 3 |
+| Larkspur run 3 | 17.3 min | 33 s | 2 |
 
 ### Cost and time per stage (from ledger/)
 
@@ -62,6 +64,13 @@ Wall time is the sum of the stage's model calls; calls of one stage often run in
 | Larkspur run 1 | implement | 7 | 15.2 min | 78503 | 97522 | $0.0000 |
 | Larkspur run 1 | examine | 6 | 334 s | 21960 | 17460 | $0.0000 |
 | Larkspur run 1 | audit | 2 | 7 s | 9497 | 3438 | $0.0000 |
+| Larkspur run 3 | discover | 2 | 12 s | 4501 | 8966 | $0.0000 |
+| Larkspur run 3 | analyse | 1 | 118 s | 8112 | 6030 | $0.0000 |
+| Larkspur run 3 | plan | 1 | 113 s | 14779 | 16000 | $0.1896 |
+| Larkspur run 3 | implement | 6 | 304 s | 139736 | 55538 | $0.8349 |
+| Larkspur run 3 | examine | 9 | 36.2 min | 41329 | 26685 | $0.1968 |
+| Larkspur run 3 | audit | 4 | 10.9 min | 21489 | 13949 | $0.0475 |
+| Larkspur run 3 | change | 2 | 28 s | 11498 | 6005 | $0.0042 |
 
 ### Per accepted change (from ledger/)
 
@@ -71,6 +80,7 @@ Wall time is the sum of the stage's model calls; calls of one stage often run in
 | Halden run 2 | halden-change-1 | structural (builder patch) | 13 s | change regression: 5/17 | 1.1.0 live in 13.3s (structural) |
 | Halden run 3 | halden-change-1 | structural (builder patch) | 27 s | change regression: 9/10 | 1.1.0 live in 27.4s (structural) |
 | Halden run 4 | halden-change-1 | structural (builder patch) | 47 s | change regression: 7/8 | 1.1.0 live in 47.4s (structural) |
+| Larkspur run 3 | larkspur-change-1 | structural (builder patch) | 33 s | change regression: 19/21 | 1.1.0 live in 33.2s (structural) |
 
 ### Per delivery (from deliveries/ and readings/)
 
@@ -84,6 +94,7 @@ product's model reads of customer text (one per ticket, cached; re-deliveries re
 | Halden run 3 | 27 | 27 | 0 | 1.0.0: 24, 1.1.0: 3 | 16 s | 30 s | 0, - | 27 | $0.0000 | $0.0000 |
 | Halden run 4 | 27 | 27 | 0 | 1.0.0: 24, 1.1.0: 3 | 11 s | 37 s | 1, 11 s | 27 | $0.0000 | $0.0000 |
 | Larkspur run 1 | 77 | 0 | 72 | 1.0.0: 77 | 53 s | 53 s | 0, - | 49 | $0.0000 | $0.0000 |
+| Larkspur run 3 | 294 | 233 | 61 | 1.0.0: 141, 1.1.0: 153 | 10 s | 53 s | 3, 24 s | 292 | $0.0403 | $0.0001 |
 
 <!-- end generated -->
 

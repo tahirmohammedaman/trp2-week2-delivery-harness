@@ -1,0 +1,36 @@
+{"at": "2026-12-19T17:58:39.266+00:00", "kind": "new_product", "order_id": "larkspur-order-1", "product_id": "larkspur-pantry-01a28f74", "world_mode": "live", "virtual_now": "2026-03-08T18:00:00Z", "request_text": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items. Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right. Talk to the team."}
+{"at": "2026-12-19T17:58:39.299+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "discovering", "stage": "discovery", "note": "reading the world and asking the client's people", "release": null}
+{"at": "2026-12-19T17:58:43.176+00:00", "kind": "order.world_outage", "order_id": "larkspur-order-1", "attempt": 1, "error": "ConnectError: ", "retry_in_s": 0.8857600683654773}
+{"at": "2026-12-19T17:58:43.176+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "discovering", "stage": "waiting", "note": "world not answering (McpTransportError); starting again in 1s", "release": null}
+{"at": "2026-12-19T17:58:44.065+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "discovering", "stage": "discovery", "note": "reading the world and asking the client's people", "release": null}
+{"at": "2026-12-19T17:58:52.741+00:00", "kind": "order.world_outage", "order_id": "larkspur-order-1", "attempt": 2, "error": "ConnectError: ", "retry_in_s": 1.8954605834068399}
+{"at": "2026-12-19T17:58:52.742+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "discovering", "stage": "waiting", "note": "world not answering (McpTransportError); starting again in 2s", "release": null}
+{"at": "2026-12-19T17:58:54.640+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "discovering", "stage": "discovery", "note": "reading the world and asking the client's people", "release": null}
+{"at": "2026-12-19T18:00:51.293+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "building", "stage": "mold", "note": "53 questions asked; writing the mold", "release": null}
+{"at": "2026-12-19T18:02:53.683+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "building", "stage": "plan", "note": "fixing the interface and issues", "release": null}
+{"at": "2026-12-19T18:04:48.166+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "building", "stage": "implement", "note": "builder agent writing the app; examiner writing holdout checks", "release": null}
+{"at": "2026-12-19T18:14:58.588+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "testing", "stage": "gate", "note": "gate round 1", "release": null}
+{"at": "2026-12-19T18:15:52.598+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "testing", "stage": "gate", "note": "gate round 2", "release": null}
+{"at": "2026-12-19T18:15:54.922+00:00", "kind": "release.pushed", "product_id": "larkspur-pantry-01a28f74", "version": "1.0.0", "commit_sha": "148c72b6b5be7b002aaac388d3a158ce2685f5d1"}
+{"at": "2026-12-19T18:15:55.884+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "deploying", "stage": "deploy", "note": "starting 1.0.0", "release": null}
+{"at": "2026-12-19T18:15:56.159+00:00", "kind": "deploy.healthy", "product_id": "larkspur-pantry-01a28f74", "version": "1.0.0", "port": 47267, "pid": 26661}
+{"at": "2026-12-19T18:15:56.159+00:00", "kind": "traffic.switch", "product_id": "larkspur-pantry-01a28f74", "to": "1.0.0", "frm": null, "port": 47267}
+{"at": "2026-12-19T18:15:59.447+00:00", "kind": "release.marked", "order_id": "larkspur-order-1", "result": {"ok": true, "data": {"order_id": "larkspur-order-1", "product_id": "larkspur-pantry-01a28f74", "version": "1.0.0", "seq": 134, "repeat": false}, "error": null, "grade": null}}
+{"at": "2026-12-19T18:15:59.448+00:00", "kind": "order.state", "order_id": "larkspur-order-1", "state": "live", "stage": "released", "note": "gate 19/21 pass", "release": "1.0.0"}
+{"at": "2026-12-19T18:27:01.323+00:00", "kind": "deploy.restored", "product_id": "larkspur-pantry-01a28f74", "version": "1.0.0", "port": 47267, "pid": 30678}
+{"at": "2026-12-19T18:27:01.323+00:00", "kind": "traffic.restore", "product_id": "larkspur-pantry-01a28f74", "to": "1.0.0", "frm": null, "port": 47267}
+{"at": "2026-12-19T18:37:40.707+00:00", "kind": "change", "order_id": "larkspur-change-1", "product_id": "larkspur-pantry-01a28f74", "world_mode": "live", "virtual_now": "2026-03-10T13:00:00Z", "request_text": "Two changes from now: refunds for missing items over \u20ac20 need Aoife's approval in #accounts (no approval was needed below \u20ac300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00."}
+{"at": "2026-12-19T18:37:40.707+00:00", "kind": "traffic.change_gate", "product_id": "larkspur-pantry-01a28f74", "order_id": "larkspur-change-1", "virtual_from": "2026-03-10T13:00:00Z"}
+{"at": "2026-12-19T18:37:40.747+00:00", "kind": "order.state", "order_id": "larkspur-change-1", "state": "building", "stage": "change", "note": "reading the change order", "release": null}
+{"at": "2026-12-19T18:37:57.037+00:00", "kind": "order.state", "order_id": "larkspur-change-1", "state": "building", "stage": "change-build", "note": "structural change -> 1.1.0", "release": null}
+{"at": "2026-12-19T18:38:10.624+00:00", "kind": "order.state", "order_id": "larkspur-change-1", "state": "testing", "stage": "change-gate", "note": "regression gate", "release": null}
+{"at": "2026-12-19T18:38:11.164+00:00", "kind": "order.state", "order_id": "larkspur-change-1", "state": "deploying", "stage": "change-deploy", "note": "starting 1.1.0 beside 1.0.0", "release": null}
+{"at": "2026-12-19T18:38:11.438+00:00", "kind": "deploy.healthy", "product_id": "larkspur-pantry-01a28f74", "version": "1.1.0", "port": 59653, "pid": 32853}
+{"at": "2026-12-19T18:38:11.438+00:00", "kind": "traffic.switch", "product_id": "larkspur-pantry-01a28f74", "to": "1.1.0", "frm": "1.0.0", "port": 59653}
+{"at": "2026-12-19T18:38:11.439+00:00", "kind": "traffic.change_live", "product_id": "larkspur-pantry-01a28f74", "order_id": "larkspur-change-1", "held_for_ms": 30732}
+{"at": "2026-12-19T18:38:13.927+00:00", "kind": "release.change_live", "order_id": "larkspur-change-1", "result": {"ok": true, "data": {"order_id": "larkspur-change-1", "version": "1.1.0", "seq": 1716}, "error": null, "grade": null}, "seconds": 33.2}
+{"at": "2026-12-19T18:38:13.928+00:00", "kind": "order.state", "order_id": "larkspur-change-1", "state": "live", "stage": "released", "note": "1.1.0 live (structural change)", "release": "1.1.0"}
+{"at": "2026-12-19T18:38:15.763+00:00", "kind": "release.pushed", "product_id": "larkspur-pantry-01a28f74", "version": "1.1.0", "commit_sha": "8b52a4c77aef0fc03d2acd0d3406c0ec204aa2cb"}
+{"at": "2026-12-19T18:40:41.441+00:00", "kind": "deploy.stopped", "product_id": "larkspur-pantry-01a28f74", "version": "1.0.0"}
+{"at": "2026-12-19T19:00:39.243+00:00", "kind": "deploy.restored", "product_id": "larkspur-pantry-01a28f74", "version": "1.1.0", "port": 59653, "pid": 36180}
+{"at": "2026-12-19T19:00:39.246+00:00", "kind": "traffic.restore", "product_id": "larkspur-pantry-01a28f74", "to": "1.1.0", "frm": null, "port": 59653}
