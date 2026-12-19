@@ -130,12 +130,19 @@ async def test_runtime_retries_then_stops(sleep):
 
 
 @pytest.mark.asyncio
-async def test_relay_waits_for_retry_after_and_stops_on_401(sleep):
+async def test_relay_waits_for_retry_after_and_keeps_polling_after_401(sleep):
+    """The relay is the front door: a 401 backs off 30 s but never switches the harness off."""
     relay = RelayTransport(AsyncMock())
-    post = mock_post(relay.client, httpx.Response(503, headers={"Retry-After": "8"}), httpx.Response(401))
+    post = mock_post(relay.client, httpx.Response(503, headers={"Retry-After": "8"}), httpx.Response(401),
+                     httpx.Response(401))
+
+    async def stop_after_third(*a, **k):
+        if post.await_count >= 3:
+            relay.stop()
+    sleep.side_effect = stop_after_third
     await relay._poller(0)
-    assert relay._stop.is_set() and post.await_count == 2
-    assert [c.args[0] for c in sleep.await_args_list] == [0, 8]
+    assert post.await_count == 3 and not relay.client.access.stopped
+    assert [c.args[0] for c in sleep.await_args_list] == [0, 8, 30.0, 30.0]
     await relay.client.close()
 
 
@@ -200,3 +207,12 @@ async def test_nested_service_errors_preserve_business_refusals(sleep):
     sleep.assert_awaited_once_with(1)
     assert client.access.stopped and post.await_count == 4
     await client.close()
+
+
+def test_business_expiry_text_never_retires_a_token():
+    """Only an access failure retires a token; a ticket or policy that mentions expiry is ordinary data."""
+    for text in ("the refund window for this run has expired", "delivery deadline expired",
+                 "idempotency key expired for message 4", "voucher expired"):
+        assert mcp.stop_reason(mcp.McpError("tool_error", text)) is None, text
+    assert mcp.stop_reason(mcp.McpError("tool_error", "token expired")) == "expired"
+    assert mcp.stop_reason(mcp.McpTransportError("HTTP 401: x", status=401)) == "unauthorized"

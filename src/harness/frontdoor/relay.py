@@ -15,7 +15,7 @@ from typing import Awaitable, Callable
 from ..config import redact, settings
 from ..store import now_ms
 from ..world.client import mark_closed
-from ..world.mcp_http import McpError, McpHttpClient, McpStopped, McpTransportError, retry_delay
+from ..world.mcp_http import Access, McpError, McpHttpClient, McpStopped, McpTransportError, retry_delay
 
 log = logging.getLogger("relay")
 
@@ -27,7 +27,10 @@ class RelayTransport:
     def __init__(self, handler: Handler, *, pollers: int | None = None):
         self.handler = handler
         self.pollers = max(1, min(4, pollers or settings.relay_pollers))
-        self.client = McpHttpClient(settings.relay_url, settings.relay_key, name="harness-relay")
+        # The relay key is the front door: a 401 or "expired" during a platform incident must not leave the
+        # harness deaf for the rest of the day, so it never latches; pollers back off and keep trying.
+        self.client = McpHttpClient(settings.relay_url, settings.relay_key, name="harness-relay",
+                                    access=Access(settings.relay_key, latch=False))
         self._stop = asyncio.Event()
         self._inflight: dict[str, asyncio.Task] = {}
         self._raw_log = settings.var_dir / "relay_raw.jsonl"
@@ -53,9 +56,10 @@ class RelayTransport:
                 res = await self.client.call("endpoint_inbox_next", {"wait_s": 20}, timeout_s=30)
                 failures = 0
             except McpStopped as e:
-                log.warning("relay stopped: %s", e)
-                self.stop()
-                return
+                failures += 1
+                log.warning("poller %d: relay refused the key (%s); retry in 30s", idx, e)
+                await asyncio.sleep(30.0)
+                continue
             except (McpTransportError, McpError) as e:
                 delay = retry_delay(e, failures)
                 failures += 1
@@ -106,9 +110,7 @@ class RelayTransport:
         self._inflight.pop(mid, None)
 
     def _stopped(self, item: dict, error: McpStopped) -> None:
-        if self.client.access.stopped:
-            self.stop()
-        elif error.run_closed:
+        if error.run_closed:
             run_id = item.get("run_id") or (item.get("args") or {}).get("run_id")
             if run_id:
                 mark_closed(run_id)

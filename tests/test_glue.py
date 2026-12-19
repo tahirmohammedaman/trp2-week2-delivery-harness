@@ -299,7 +299,9 @@ async def test_deferred_delivery_finishes_ticket_once_after_outage_and_restart(s
 
 
 @pytest.mark.asyncio
-async def test_handler_deferral_revisited_without_restart(server, monkeypatch):
+async def test_handler_deferral_is_final_and_not_rerun(server, monkeypatch):
+    """A deliberate deferral (an approval hold) is finished by the approval path; re-running the delivery
+    every resume pass would spend model calls and world reads for nothing."""
     from unittest.mock import AsyncMock
 
     handler = AsyncMock(side_effect=[{"status": "deferred"}, {"status": "handled"}])
@@ -307,13 +309,12 @@ async def test_handler_deferral_revisited_without_restart(server, monkeypatch):
     request = AsyncMock()
     request.json.return_value = DELIVERY
     assert json.loads((await server.deliver(request)).body)["status"] == "deferred"
-    assert server.store.one("SELECT final FROM requests")["final"] is None
+    assert json.loads(server.store.one("SELECT final FROM requests")["final"])["status"] == "deferred"
     resume = asyncio.create_task(server._resume_loop())
     try:
         await asyncio.sleep(0)
         await server._tasks["R1"]
-        assert handler.await_count == 2
-        assert json.loads(server.store.one("SELECT final FROM requests")["final"])["status"] == "handled"
+        assert handler.await_count == 1
     finally:
         resume.cancel()
         await asyncio.gather(resume, return_exceptions=True)

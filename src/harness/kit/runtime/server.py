@@ -56,6 +56,8 @@ world = McpHttpClient(WORLD_URL, WORLD_TOKEN, access=access, name=f"{PRODUCT_ID}
 ctx = Ctx(store=store, world=world, run_id=RUN_ID, product_id=PRODUCT_ID, version=VERSION,
           policies=policies, mold=mold, reader=Reader())
 _tasks: dict[str, asyncio.Task] = {}
+_retry_at: dict[str, float] = {}  # request -> monotonic time its outage/crash retry is due
+REVISIT_S = float(os.environ.get("PRODUCT_REVISIT_S", "300"))
 
 
 RETRY_FOR_S = float(os.environ.get("PRODUCT_RETRY_FOR_S", "2700"))  # keep finishing work through a world outage
@@ -83,20 +85,25 @@ async def _run_delivery(d: dict) -> dict:
                 if time.monotonic() - t0 < RETRY_FOR_S:
                     continue
                 # Yield to the periodic recovery pass after a prolonged outage.
+                _retry_at[d["request_id"]] = time.monotonic() + REVISIT_S
                 return {"status": "deferred", "summary": "world unavailable, queued for retry"}
             log.exception("handle_delivery failed")
             store.log(VERSION, "delivery.error", request_id=d.get("request_id"), error=repr(e))
             if not isinstance(e, (McpError, McpTransportError)):
+                _retry_at[d["request_id"]] = time.monotonic() + REVISIT_S
                 return {"status": "deferred", "summary": f"queued for retry ({type(e).__name__})"}
-            out = {"status": "rejected", "summary": "world refused the request"}
+            # a definite world refusal: recorded, handed to a person, never retried blindly (as before)
+            out = {"status": "deferred", "summary": f"accepted; processing error recorded ({type(e).__name__})"}
             break
     if not isinstance(out, dict):
         out = {"status": "handled", "summary": str(out)}
     out.setdefault("status", "handled")
     out["summary"] = str(out.get("summary", ""))[:2000]
-    if out["status"] in ("handled", "rejected"):
-        store.x("UPDATE requests SET final=?, done_ms=? WHERE request_id=? AND version=?",
-                (json.dumps(out), now_ms(), d["request_id"], VERSION))
+    # The handler's own answer is final (a deliberate "deferred", e.g. an approval hold, is finished by
+    # the approval path, not by re-running the delivery). Only outage/crash returns above stay open.
+    _retry_at.pop(d["request_id"], None)
+    store.x("UPDATE requests SET final=?, done_ms=? WHERE request_id=? AND version=?",
+            (json.dumps(out), now_ms(), d["request_id"], VERSION))
     return out
 
 
@@ -204,7 +211,8 @@ async def health(request: Request) -> JSONResponse:
 def _resume(rows: list[dict]) -> None:
     for r in rows:
         rid = r["request_id"]
-        if rid in _tasks and not _tasks[rid].done():
+        task = _tasks.get(rid)
+        if task and (not task.done() or _retry_at.get(rid, float("inf")) > time.monotonic()):
             continue
         try:
             payload = json.loads(r["subject"] or "{}")

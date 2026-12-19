@@ -78,7 +78,7 @@ def stop_reason(error: BaseException) -> str | None:
     if re.search(r"\bexpired\b", text) and "session expired" not in text and (
             isinstance(error, McpTransportError) or str(error.code).lower() == "expired" or
             str(error.message).strip().lower() == "expired" or
-            re.search(r"\b(token|credential|key|authorization|jwt|run|bearer|message|deadline)\b", text)):
+            re.search(r"\b(token|credential|authorization|jwt|bearer)\b", text)):
         return "expired"
     return None
 
@@ -86,8 +86,10 @@ def stop_reason(error: BaseException) -> str | None:
 class Access:
     """Share run closure and individual token failures across releases and restarts."""
 
-    def __init__(self, token: str, directory: Path | None = None, expires_at: str | None = None):
+    def __init__(self, token: str, directory: Path | None = None, expires_at: str | None = None,
+                 latch: bool = True):
         self.directory = directory
+        self.latch = latch  # False: report a dead credential but keep trying (the relay key)
         self.marker = "stopped-" + hashlib.sha256(token.encode()).hexdigest()
         self._stopped = False
         self.expires = None
@@ -115,6 +117,8 @@ class Access:
         # A late reply can refer to an expired message or a closed run on a healthy relay.
         if relay_item and (reason == "run closed" or
                            (reason == "expired" and re.search("message|item|deadline", str(error), re.I))):
+            raise McpStopped(reason) from error
+        if not self.latch:
             raise McpStopped(reason) from error
         self._stopped = True
         if self.directory:
