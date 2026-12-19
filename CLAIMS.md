@@ -10,7 +10,7 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
 
 | # | Claim | Backed by |
 |---|---|---|
-| 1 | Products are built by the harness: their repositories, issues and commits are made by the harness's GitHub App (`trp-harness-tahir-app[bot]`), never by a person. | product repos' commit authors and issue authors; `src/harness/github_app/app.py`; RELEASES.md |
+| 1 | Products are built by the harness: their repositories and issues are made by the harness's GitHub App (`trp-harness-tahir-app[bot]`) and every release commit is pushed by it, never by a person. First releases carry the App's author name; change releases made before 19 Dec carry the generic author name `delivery-harness[bot]` (gap 7). | product repos' issue authors and commit authors; `src/harness/github_app/app.py`; RELEASES.md; `scripts/verify_releases.py` (every release commit found in its repo) |
 | 2 | Every product commit names its issue and its Sim Hours run id. | product repos' `git log`; `src/harness/stages/new_product.py` (`commit_all` messages) |
 | 3 | Every mold has its interview behind it, and every default in a mold is marked `default: true` with a reason. | `conversations/<run>.md`; product repo `mold/MOLD.md`, `mold/mold.json`, `mold/conversation.json` |
 | 4 | The builder never sees the checks: its prompt holds the mold, the interface, tools and sample answers; its tests run in podman with only the product repo mounted read-only and no network. | `src/harness/build/builder.py`; `src/harness/build/sandbox.py`; `var/runs/<run>/sandbox-commands.txt` (copied to `debriefs/<run>/sandbox-commands.txt`) |
@@ -42,6 +42,17 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
    `release.change_live`). Where the row disagreed, the row's values are kept in the record under `row`.
 6. **Cost on free tiers is recorded as $0**: tokens are in the ledger, prices are not. Calls on the
    metered key carry the provider's reported cost.
+
+7. **Change releases' author name and one late push**: the change path read the App's bot name before
+   loading it, so change commits before 19 Dec are authored `delivery-harness[bot]` (still pushed with
+   the App's token). Halden run 1's 1.1.0 push ran in a background task after the switch and did not
+   reach the repository; it was pushed on 19 Dec to branch `run-01a27fbc`. Fixed: the identity is
+   loaded first, pushes retry and log `release.pushed` / `release.push_failed`.
+8. **World outages**: when Sim Hours stops answering (18-19 Dec: 502s, then timeouts on the run's
+   world), a product's deliveries cannot read or act. The product answers `deferred`, keeps re-running
+   the work for up to 45 min (safe, because decisions are saved and writes are keyed), and resumes
+   unfinished work after a restart. Work the world never lets finish stays undone.
+   `scripts/probe_world.py` tells whether the world answers before a graded run is spent.
 
 ## Note to a client
 

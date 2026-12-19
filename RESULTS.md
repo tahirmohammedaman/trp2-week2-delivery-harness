@@ -77,3 +77,15 @@ product's model reads of customer text (one per ticket, cached; re-deliveries re
 | Halden run 4 | 27 | 27 | 0 | 1.0.0: 24, 1.1.0: 3 | 11 s | 37 s | 1, 11 s | 27 | $0.0000 | $0.0000 |
 
 <!-- end generated -->
+
+## Routing changes and their measured effect
+
+Hand-written; each figure is from `ledger/<run>.jsonl` (model, stage, call start and end) or the
+generated tables above, and each change is a commit in this repository.
+
+| when | change (commit) | why | measured effect |
+|---|---|---|---|
+| 16 Dec, before run 1 | Groq for discovery, examiner and change; Gemini for analyse, plan and builder; a rate limit parks the key for that model only (`fc889ea`, `8378ec9`, `3d96258`) | free tiers only; Groq meters each model separately, so one model's quota must not stop the others | run 1: discovery 13 s on Groq; builder 5 calls on gemini-3.5-flash, 55-418 s each |
+| 16 Dec 21:15 EAT, between runs 2 and 3 | gemini-3.5-flash first on every Gemini route (`f62e0ea`) | in run 2 the route still reached gemini-3.8-flash, which took 171 s for one discovery call and timed out at 90 s on others that evening | discovery 171 s (run 2) -> 9 s and 12 s (runs 3, 4); order -> 1.0.0 live 23.6 min (runs 1, 2) -> 11.2 and 16.4 min (runs 3, 4). The shorter build in runs 3 and 4 also had other changes behind it (`bb745f5`, `a5d0961`), so the gain is not this change alone |
+| 16 Dec 18:24 EAT, before run 1 | change orders patch `decide.py` on a fast route (Groq) instead of a full rebuild (`8a4216a`) | a change has to be live while the shift runs | change order -> new version live: 32 s, 13 s, 27 s, 47 s (runs 1-4) |
+| 19 Dec | the cohort's metered key first on every stage (builder and planner on a strong model, examiner on another family), free tiers behind it; spend capped at `HARNESS_TENX_BUDGET_USD` per 24 h (`5125028`) | the free tiers were slow on 18-19 Dec (gemini-3.5-flash 150-240 s per builder call, one timeout at 240 s in the 19 Dec contract check) | not measured yet: no run has used the key |
