@@ -52,7 +52,7 @@ def stage_release(repo: Path, product_id: str, version: str) -> Path:
 
 
 async def start_version(*, run_id: str, product_id: str, version: str, world: dict, port: int | None = None,
-                        commit_sha: str | None = None) -> AppVersion:
+                        commit_sha: str | None = None, restore: bool = False) -> AppVersion:
     d = release_dir(product_id, version)
     port = port or free_port()
     env = dict(os.environ)
@@ -72,6 +72,10 @@ async def start_version(*, run_id: str, product_id: str, version: str, world: di
     if not ok:
         proc.terminate()
         raise RuntimeError(f"{product_id} {version} did not become healthy (see {d / 'server.log'})")
+    if restore:
+        # a restart: the release record (order, created, live times) is history and stays as it was
+        store.event("deploy.restored", run_id, product_id=product_id, version=version, port=port, pid=proc.pid)
+        return app
     store.execute("INSERT OR REPLACE INTO releases(run_id, product_id, version, order_id, commit_sha, port, state, created_ms)"
                   " VALUES (?,?,?,?,?,?,?,?)", (run_id, product_id, version, None, commit_sha, port, "healthy", now_ms()))
     store.event("deploy.healthy", run_id, product_id=product_id, version=version, port=port, pid=proc.pid)
@@ -124,11 +128,11 @@ async def restore_live(pipeline) -> None:
             continue
         try:
             app = await start_version(run_id=r["run_id"], product_id=r["product_id"], version=r["version"], world=world,
-                                      port=r["port"], commit_sha=r["commit_sha"])
+                                      port=r["port"], commit_sha=r["commit_sha"], restore=True)
         except Exception as e:
             log.warning("restore %s %s failed: %s", r["product_id"], r["version"], e)
             continue
-        await pipeline.traffic.switch_live(r["run_id"], r["product_id"], app)
+        await pipeline.traffic.switch_live(r["run_id"], r["product_id"], app, restored=True)
         log.info("restored %s %s on %d", r["product_id"], r["version"], r["port"])
 
 

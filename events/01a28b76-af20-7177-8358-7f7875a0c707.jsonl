@@ -1,0 +1,29 @@
+{"at": "2026-12-18T23:22:41.348+00:00", "kind": "new_product", "order_id": "check-order-1", "product_id": "contract-check-shop-01a28b76", "world_mode": "live", "virtual_now": "2026-01-05T09:00:00Z", "request_text": "Build an app that refunds what each ticket asks for and tells the customer."}
+{"at": "2026-12-18T23:22:41.413+00:00", "kind": "order.state", "order_id": "check-order-1", "state": "discovering", "stage": "discovery", "note": "reading the world and asking the client's people", "release": null}
+{"at": "2026-12-18T23:24:24.358+00:00", "kind": "order.state", "order_id": "check-order-1", "state": "building", "stage": "mold", "note": "18 questions asked; writing the mold", "release": null}
+{"at": "2026-12-18T23:26:57.349+00:00", "kind": "order.state", "order_id": "check-order-1", "state": "building", "stage": "plan", "note": "fixing the interface and issues", "release": null}
+{"at": "2026-12-18T23:29:35.178+00:00", "kind": "order.state", "order_id": "check-order-1", "state": "building", "stage": "implement", "note": "builder agent writing the app; examiner writing holdout checks", "release": null}
+{"at": "2026-12-18T23:35:41.501+00:00", "kind": "order.state", "order_id": "check-order-1", "state": "testing", "stage": "gate", "note": "gate round 1", "release": null}
+{"at": "2026-12-18T23:42:22.200+00:00", "kind": "order.state", "order_id": "check-order-1", "state": "testing", "stage": "gate", "note": "gate round 2", "release": null}
+{"at": "2026-12-18T23:53:19.065+00:00", "kind": "order.state", "order_id": "check-order-1", "state": "testing", "stage": "gate", "note": "gate round 3", "release": null}
+{"at": "2026-12-18T23:53:22.192+00:00", "kind": "order.state", "order_id": "check-order-1", "state": "deploying", "stage": "deploy", "note": "starting 1.0.0", "release": null}
+{"at": "2026-12-18T23:53:22.465+00:00", "kind": "deploy.healthy", "product_id": "contract-check-shop-01a28b76", "version": "1.0.0", "port": 50229, "pid": 32068}
+{"at": "2026-12-18T23:53:22.465+00:00", "kind": "traffic.switch", "product_id": "contract-check-shop-01a28b76", "to": "1.0.0", "frm": null, "port": 50229}
+{"at": "2026-12-18T23:53:23.271+00:00", "kind": "release.marked", "order_id": "check-order-1", "result": {"ok": true, "data": {"order_id": "check-order-1", "product_id": "contract-check-shop-01a28b76", "version": "1.0.0", "seq": 43, "repeat": false}, "error": null, "grade": null}}
+{"at": "2026-12-18T23:53:23.272+00:00", "kind": "order.state", "order_id": "check-order-1", "state": "live", "stage": "released", "note": "gate 4/7 WAIVED (released on best candidate; failures recorded)", "release": "1.0.0"}
+{"at": "2026-12-18T23:53:34.645+00:00", "kind": "change", "order_id": "check-change-1", "product_id": "contract-check-shop-01a28b76", "world_mode": "live", "virtual_now": "2026-01-05T09:02:30Z", "request_text": "From now on, post every refund in #approvals too."}
+{"at": "2026-12-18T23:53:34.645+00:00", "kind": "traffic.change_gate", "product_id": "contract-check-shop-01a28b76", "order_id": "check-change-1", "virtual_from": "2026-01-05T09:02:30Z"}
+{"at": "2026-12-18T23:53:34.648+00:00", "kind": "order.state", "order_id": "check-change-1", "state": "building", "stage": "change", "note": "reading the change order", "release": null}
+{"at": "2026-12-18T23:53:38.397+00:00", "kind": "order.state", "order_id": "check-change-1", "state": "building", "stage": "change-build", "note": "structural change -> 1.1.0", "release": null}
+{"at": "2026-12-18T23:53:41.024+00:00", "kind": "order.state", "order_id": "check-change-1", "state": "testing", "stage": "change-gate", "note": "regression gate", "release": null}
+{"at": "2026-12-18T23:53:41.725+00:00", "kind": "change.patch_rejected", "order_id": "check-change-1", "reason": "new crashes on regression checks: UnboundLocalError: cannot access local variable 'actions' where it is not associated with a value at app/decide.py:214 `\"actions\": actions,`; regression 0/7 < 4; crashes under policy v2: UnboundLocalError: cannot access local variable 'actions' where it is not assoc"}
+{"at": "2026-12-18T23:53:41.746+00:00", "kind": "order.state", "order_id": "check-change-1", "state": "deploying", "stage": "change-deploy", "note": "starting 1.1.0 beside 1.0.0", "release": null}
+{"at": "2026-12-18T23:53:42.022+00:00", "kind": "deploy.healthy", "product_id": "contract-check-shop-01a28b76", "version": "1.1.0", "port": 42431, "pid": 32269}
+{"at": "2026-12-18T23:53:42.022+00:00", "kind": "traffic.switch", "product_id": "contract-check-shop-01a28b76", "to": "1.1.0", "frm": "1.0.0", "port": 42431}
+{"at": "2026-12-18T23:53:42.023+00:00", "kind": "traffic.change_live", "product_id": "contract-check-shop-01a28b76", "order_id": "check-change-1", "held_for_ms": 7378}
+{"at": "2026-12-18T23:53:42.968+00:00", "kind": "release.change_live", "order_id": "check-change-1", "result": {"ok": true, "data": {"order_id": "check-change-1", "version": "1.1.0", "seq": 56}, "error": null, "grade": null}, "seconds": 8.3}
+{"at": "2026-12-18T23:53:42.969+00:00", "kind": "order.state", "order_id": "check-change-1", "state": "live", "stage": "released", "note": "1.1.0 live (data-only change)", "release": "1.1.0"}
+{"at": "2026-12-18T23:53:44.842+00:00", "kind": "release.pushed", "product_id": "contract-check-shop-01a28b76", "version": "1.1.0", "commit_sha": "1d61ef8d5783e706a63128cdcb6ccc184a28c8df"}
+{"at": "2026-12-18T23:56:12.027+00:00", "kind": "deploy.stopped", "product_id": "contract-check-shop-01a28b76", "version": "1.0.0"}
+{"at": "2026-12-19T00:03:38.390+00:00", "kind": "deploy.healthy", "product_id": "contract-check-shop-01a28b76", "version": "1.1.0", "port": 42431, "pid": 34960}
+{"at": "2026-12-19T00:03:38.390+00:00", "kind": "traffic.switch", "product_id": "contract-check-shop-01a28b76", "to": "1.1.0", "frm": null, "port": 42431}

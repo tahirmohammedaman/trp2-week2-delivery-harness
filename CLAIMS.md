@@ -33,10 +33,13 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
    is fixed in the runtime (`on_error`, `5125028`); the first depends on the generated `decide.py`.
 3. **Discovery varies run to run** (Halden 10 to 13 of 17 found), because the question planner is a model.
 4. **A harness restart mid-build does not resume the build**; only live versions are restored.
-5. **Records rewritten once**: restarting the harness on 19 Dec at 02:21 EAT restarted Halden run 4's
-   app and rewrote that release's row in the harness database (order id and time). The committed
-   `releases/01a28030-....jsonl` is the original record; the restart was fixed so closed runs are
-   never restarted.
+5. **Release rows rewritten by restarts**: when the harness restarted, it started each run's live
+   app again and re-registered it, which overwrote that release's row in the harness database (order
+   id, created and live times, state). This hit the change releases of Halden runs 1-4 (restarts on
+   16 and 19 Dec) and the 19 Dec contract check. Fixed: a restart now leaves the row as it was and
+   logs `deploy.restored` / `traffic.restore`, and `releases/*.jsonl` take times, order and state from
+   the first events for each version (`deploy.healthy`, `traffic.switch`, `release.marked`,
+   `release.change_live`). Where the row disagreed, the row's values are kept in the record under `row`.
 6. **Cost on free tiers is recorded as $0**: tokens are in the ledger, prices are not. Calls on the
    metered key carry the provider's reported cost.
 

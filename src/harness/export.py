@@ -48,7 +48,7 @@ def export_run(run_id: str, out: Path) -> dict:
                                                      "latency_ms": (d["answered_ms"] - d["received_ms"]) if d["answered_ms"] else None}
                                                     for d in dl])
     counts["deliveries"] = len(dl)
-    rel = store.all("SELECT * FROM releases WHERE run_id=? ORDER BY created_ms", (run_id,))
+    rel = _releases_from_events(run_id, store.all("SELECT * FROM releases WHERE run_id=? ORDER BY created_ms", (run_id,)))
     _jsonl(out / "releases" / f"{run_id}.jsonl", [{**r, "created": _iso(r["created_ms"]), "live": _iso(r["live_ms"])} for r in rel])
     counts["releases"] = len(rel)
     ev = store.all("SELECT * FROM events WHERE run_id=? ORDER BY id", (run_id,))
@@ -87,17 +87,65 @@ def _jsonl(path: Path, rows: list[dict]) -> None:
             f.write(json.dumps(redact(r), default=str) + "\n")
 
 
+
+def _releases_from_events(run_id: str, rows: list[dict]) -> list[dict]:
+    """The release table holds the latest state; the event log holds what happened when. Created, live
+    and order come from the first events for each version (a harness restart re-registers a live app and
+    used to overwrite its row); where the row disagrees, its values are kept under `row` and flagged."""
+    ev = store.all("SELECT kind, at_ms, data FROM events WHERE run_id=? ORDER BY at_ms", (run_id,))
+    first: dict[tuple[str, str], int] = {}
+    order: dict[str, str] = {}
+    last_live = None
+    for e in ev:
+        d = json.loads(e["data"] or "{}")
+        if e["kind"] == "deploy.healthy":
+            first.setdefault(("created", d.get("version")), e["at_ms"])
+        elif e["kind"] == "traffic.switch":
+            first.setdefault(("live", d.get("to")), e["at_ms"])
+            last_live = d.get("to")
+        elif e["kind"] == "release.marked":
+            v = ((d.get("result") or {}).get("data") or {}).get("version")
+            if v:
+                order.setdefault(v, d.get("order_id"))
+        elif e["kind"] == "release.change_live":
+            v = ((d.get("result") or {}).get("data") or {}).get("version")
+            if v:
+                order.setdefault(v, d.get("order_id"))
+    out = []
+    for r in rows:
+        v = r["version"]
+        fixed = dict(r)
+        fixed["created_ms"] = first.get(("created", v), r["created_ms"])
+        fixed["live_ms"] = first.get(("live", v), r["live_ms"])
+        fixed["order_id"] = order.get(v, r["order_id"])
+        if not r.get("retired_ms") and v == last_live:
+            fixed["state"] = "live"
+        diff = {k: r[k] for k in ("created_ms", "live_ms", "order_id", "state") if r[k] != fixed[k]}
+        if diff:
+            fixed["row"] = diff
+            fixed["note"] = "times and order from the event log; the release row was re-registered by a harness restart"
+        out.append(fixed)
+    return sorted(out, key=lambda x: x["created_ms"] or 0)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", required=True)
     ap.add_argument("--out", default=str(settings.root))
-    ap.add_argument("--only", choices=["readings"], help="write only this record (keeps a closed run's committed files)")
+    ap.add_argument("--only", choices=["readings", "releases"], help="write only this record (keeps a closed run's committed files)")
     a = ap.parse_args()
     if a.only == "readings":
         print({"readings": _export_readings(a.run, Path(a.out))})
+        return
+    if a.only == "releases":
+        rel = _releases_from_events(a.run, store.all("SELECT * FROM releases WHERE run_id=? ORDER BY created_ms", (a.run,)))
+        _jsonl(Path(a.out) / "releases" / f"{a.run}.jsonl",
+               [{**r, "created": _iso(r["created_ms"]), "live": _iso(r["live_ms"])} for r in rel])
+        print({"releases": len(rel)})
         return
     print(export_run(a.run, Path(a.out)))
 
 
 if __name__ == "__main__":
     main()
+

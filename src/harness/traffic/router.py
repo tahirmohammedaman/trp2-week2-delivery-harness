@@ -81,13 +81,14 @@ class TrafficRouter:
         p.offline = True
         p.live_event.set()
 
-    async def switch_live(self, run_id: str, product_id: str, app: AppVersion) -> None:
-        """Blue-green switch: new requests go to `app` from now on; in-flight ones finish where they are."""
+    async def switch_live(self, run_id: str, product_id: str, app: AppVersion, restored: bool = False) -> None:
+        """Blue-green switch: new requests go to `app` from now on; in-flight ones finish where they are.
+        restored: the harness restarted and points traffic at the same live version again (not a release)."""
         p = self.product(run_id, product_id)
         old = p.live
         p.live = app
         p.live_event.set()
-        store.event("traffic.switch", run_id, product_id=product_id, to=app.version,
+        store.event("traffic.restore" if restored else "traffic.switch", run_id, product_id=product_id, to=app.version,
                     frm=old.version if old else None, port=app.port)
         log.info("traffic: %s live -> %s (port %d)", product_id, app.version, app.port)
         if p.pending_webhooks:
