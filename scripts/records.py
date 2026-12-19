@@ -140,7 +140,7 @@ def results_generated() -> str:
     runs = [r for r in RUNS if (ROOT / "ledger" / f"{r['run_id']}.jsonl").exists()]
     parts = [BEGIN, "",
              "### Runs", "", "| run | scenario | Sim Hours composite (debrief) | submitted |", "|---|---|---|---|"]
-    parts += [f"| {r['label']} `{r['run_id'][:8]}` | {r['scenario']} | {r.get('composite', '-')} | {'yes' if r.get('submitted') else ''} |"
+    parts += [f"| {r['label']} `{r['run_id'][:8]}` | {r['scenario']} | {r['composite'] if r.get('composite') is not None else '-'} | {'yes' if r.get('submitted') else ''} |"
               for r in runs]
     parts += ["", "### Time to release and to change", ""] + build_times(runs)
     parts += ["", "### Cost and time per stage (from ledger/)", "",
