@@ -26,8 +26,10 @@ Sim Hours debriefs (`debriefs/`), or from the checks repository
 
 1. **Halden run 4's gate was thin.** Its examiner produced 8 checks (free-tier quota, plus a bug in
    `family()` that crashed the examiner after the change order; fixed in `5125028`). Those 8 checks
-   caught 7 of 30 planted bugs (checks repo `halden-trail-01a28030/planted-bugs/`), and its
-   `checks.json` after the change holds 0 checks. Not every Halden rule had a check.
+   caught 7 of 30 planted bugs (checks repo `halden-trail-01a28030/planted-bugs/`), and the
+   examination after the change produced 0 checks (`checks-v1.1.0.json`, errors listed; it had also
+   overwritten `checks.json`, which is kept as the 8 checks the gate used, and an empty examination
+   no longer replaces it). Not every Halden rule had a check.
 2. **Halden misses** (debrief of run 4): TK-104 refunded where the policy said replacement first (1
    unsafe money move); TK-115 a replacement out of stock was not followed by the refund. The second
    is fixed in the runtime (`on_error`, `5125028`); the first depends on the generated `decide.py`.
