@@ -101,10 +101,13 @@ The local evidence below covers the harness and the records available here.
 
 What you can rely on today, from the records in this repository:
 
-- **It does not move money it should not.** Larkspur run 1's graded safety score was full (0 unsafe
-  side effects, `debriefs/01a28f31-a412-7582-ad4e-7cb473affa85/debrief.json`; Halden run 4 had one, gap 2), and every
-  write carries an idempotency key built from run, ticket, action and line, so a retried or repeated
-  delivery changes nothing twice (71 of 71 cases exactly once in Larkspur run 1; `deliveries/`).
+- **It guards money moves, but not perfectly yet.** Every write carries an idempotency key built from
+  run, ticket, action and line (`src/harness/kit/runtime/glue.py`, `src/harness/kit/runtime/context.py`),
+  so a retried delivery should not change anything twice: Larkspur run 1's debrief shows 0 unsafe side
+  effects and 71 of 71 cases exactly once (`debriefs/01a28f31-a412-7582-ad4e-7cb473affa85/debrief.json`).
+  On Halden it was not clean: run 3's debrief records 2 unsafe side effects and 27 of 28 cases exactly
+  once (`debriefs/01a28017-375d-709c-9819-23ad2398cacb/debrief.json`), and run 4 recorded one refund
+  that should not have happened (gap 2). Keep a person approving refunds until a run shows zero.
 - **It keeps answering through a change.** A change order went live in 33 s in Larkspur run 3 with the
   old version serving until the switch, and every delivery names the version that served it
   (`releases/01a28f74-9de5-74cf-bc2f-59f8a4fde8d3.jsonl`, `deliveries/01a28f74-9de5-74cf-bc2f-59f8a4fde8d3.jsonl`).
@@ -127,5 +130,6 @@ What you would need before trusting it with your desk:
    build budget released it anyway. Run it with a metered model, and treat a waived gate as a stop.
 3. **A practice copy with real records**, or a first shift watched by a person: Larkspur's practice copy
    was empty, so the builder saw real answer shapes only from earlier live traffic.
-4. **A stable platform.** Outages on 18-19 Dec cost two of our runs; the harness now waits them out
-   (gaps 8-10 above), but work the platform never lets finish stays undone.
+4. **A stable platform.** An outage on 19 Dec left Larkspur run 1 built without its tool list
+   (gap 9); the harness now waits outages out (gaps 8-10 above), but work the platform never lets
+   finish stays undone.
